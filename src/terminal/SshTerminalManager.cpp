@@ -481,18 +481,17 @@ QString SshTerminalManager::lastError() const
 void SshTerminalManager::runReader(Session *session)
 {
     QString readerError;
-    bool sawStopped = false;
     for (;;)
     {
         Frame frame;
         const EventReadResult result = session->client->readEvent(frame);
         if (result != EventReadResult::Event)
         {
-            if (!sawStopped && result == EventReadResult::Error)
+            if (result == EventReadResult::Error)
             {
                 readerError = fromUtf8(session->client->error());
             }
-            else if (!sawStopped && !session->closeRequested)
+            else if (!session->closeRequested)
             {
                 readerError = "Broker 事件通道意外关闭。";
             }
@@ -601,13 +600,6 @@ void SshTerminalManager::runReader(Session *session)
         }
         else if (frame.type == FrameType::Stopped)
         {
-            sawStopped = true;
-            QMetaObject::invokeMethod(this, [manager, terminalId]() {
-                if (manager)
-                {
-                    Q_EMIT manager->sessionStopped(terminalId);
-                }
-            }, Qt::QueuedConnection);
             break;
         }
     }
@@ -621,10 +613,10 @@ void SshTerminalManager::runReader(Session *session)
     }
     const QString terminalId = session->id;
     QPointer<SshTerminalManager> manager(this);
-    QMetaObject::invokeMethod(this, [manager, terminalId, readerError, sawStopped]() {
+    QMetaObject::invokeMethod(this, [manager, terminalId, readerError]() {
         if (manager)
         {
-            manager->finishReader(terminalId, readerError, sawStopped);
+            manager->finishReader(terminalId, readerError);
         }
     }, Qt::QueuedConnection);
 }
@@ -696,8 +688,7 @@ bool SshTerminalManager::sendEncoded(
 
 void SshTerminalManager::finishReader(
     const QString &terminalId,
-    const QString &readerError,
-    bool sawStopped)
+    const QString &readerError)
 {
     auto found = impl_->sessions.find(terminalId);
     if (found == impl_->sessions.end())
@@ -712,11 +703,8 @@ void SshTerminalManager::finishReader(
     {
         Q_EMIT sessionError(terminalId, readerError);
     }
-    if (!sawStopped)
-    {
-        Q_EMIT sessionStopped(terminalId);
-    }
     impl_->sessions.erase(found);
+    Q_EMIT sessionStopped(terminalId);
     if (impl_->shuttingDown && impl_->sessions.empty())
     {
         Q_EMIT allSessionsStopped();

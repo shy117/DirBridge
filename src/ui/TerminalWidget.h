@@ -29,6 +29,10 @@ public:
 
     void setSnapshot(dirbridge::terminal::TerminalSnapshotPtr snapshot);
     void setStatus(const QString &message, bool error = false);
+    /** @brief 在保留当前错误提示的同时追加终端状态。 */
+    void appendStatus(const QString &message);
+    /** @brief 清空旧连接的终端状态，并向新连接发送当前窗口尺寸。 */
+    void resetSession();
     bool hasSelection() const noexcept;
     void clearSelection();
 

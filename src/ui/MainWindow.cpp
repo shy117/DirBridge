@@ -928,8 +928,13 @@ QString MainWindow::promptConflictRename(
     const QString &targetPath,
     const QString &originalName,
     bool isDirectory,
-    const std::function<bool(const QString &)> &targetNameExists) const
+    const std::function<bool(const QString &)> &targetNameExists,
+    bool *overwrite) const
 {
+    if (overwrite != nullptr)
+    {
+        *overwrite = false;
+    }
     if (m_dialogsSuppressedForTesting)
     {
         for (int index = 1; index < 10000; ++index)
@@ -946,7 +951,7 @@ QString MainWindow::promptConflictRename(
     while (true)
     {
         const QString newName = panel_shared::promptConflictRename(
-            const_cast<MainWindow *>(this), title, targetPath, originalName, isDirectory);
+            const_cast<MainWindow *>(this), title, targetPath, originalName, isDirectory, overwrite);
         if (newName.isEmpty())
         {
             return {};

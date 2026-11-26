@@ -2,22 +2,27 @@
 
 #include "terminal/SshTerminalManager.h"
 #include "ui/TerminalWidget.h"
+#include "ui/window_shared.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
 #include <filesystem>
+#include <utility>
 
 using dirbridge::terminal::SshTerminalManager;
 using dirbridge::terminal::TerminalGeometry;
@@ -139,15 +144,17 @@ void MainWindow::setupSshTerminalManager()
                 return;
             }
             found->second.active = false;
+            found->second.terminal->clearSelection();
+            found->second.terminal->setEnabled(false);
             if (!found->second.hostKeyConflictDetected)
             {
-                found->second.terminal->setStatus("SSH 终端已停止。");
+                found->second.terminal->appendStatus("SSH 终端已停止，可右键点击标签重连。");
             }
             if (found->second.closeRequested)
             {
                 removeTerminalTab(terminalId);
             }
-            else if (found->second.hostKeyConflictDetected)
+            else if (found->second.hostKeyConflictDetected && !m_closePending)
             {
                 QTimer::singleShot(0, this, [this, terminalId]() {
                     handleSshHostKeyConflict(terminalId);
@@ -199,33 +206,41 @@ void MainWindow::openSshTerminal(const SiteProfile &profile)
     terminal->setStatus("正在启动 SSH 终端…");
     layout->addWidget(terminal);
 
+    const auto currentTerminalId = [page]() {
+        return page->property("terminalId").toString();
+    };
     connect(terminal, &TerminalWidget::keyInput, this,
-        [this, terminalId](const TerminalKeyEvent &event) {
-            m_sshTerminalManager->sendKey(terminalId, event);
+        [this, currentTerminalId](const TerminalKeyEvent &event) {
+            m_sshTerminalManager->sendKey(currentTerminalId(), event);
         });
     connect(terminal, &TerminalWidget::textInput, this,
-        [this, terminalId](const QByteArray &utf8) {
-            m_sshTerminalManager->sendText(terminalId, utf8);
+        [this, currentTerminalId](const QByteArray &utf8) {
+            m_sshTerminalManager->sendText(currentTerminalId(), utf8);
         });
     connect(terminal, &TerminalWidget::pasteInput, this,
-        [this, terminalId](const QByteArray &utf8) {
-            m_sshTerminalManager->sendPaste(terminalId, utf8);
+        [this, currentTerminalId](const QByteArray &utf8) {
+            m_sshTerminalManager->sendPaste(currentTerminalId(), utf8);
         });
     connect(terminal, &TerminalWidget::mouseInput, this,
-        [this, terminalId](const TerminalMouseEvent &event) {
-            m_sshTerminalManager->sendMouse(terminalId, event);
+        [this, currentTerminalId](const TerminalMouseEvent &event) {
+            m_sshTerminalManager->sendMouse(currentTerminalId(), event);
         });
     connect(terminal, &TerminalWidget::selectionInput, this,
-        [this, terminalId, terminal](const dirbridge::terminal::TerminalSelectionEvent &event) {
-            if (!m_sshTerminalManager->select(terminalId, event))
+        [this, currentTerminalId, terminal](const dirbridge::terminal::TerminalSelectionEvent &event) {
+            if (!m_sshTerminalManager->select(currentTerminalId(), event))
+            {
                 terminal->setStatus(m_sshTerminalManager->lastError(), true);
+            }
         });
     connect(terminal, &TerminalWidget::copyRequested, this,
-        [this, terminalId, terminal]() {
+        [this, currentTerminalId, terminal]() {
             QString text;
-            if (m_sshTerminalManager->selectionText(terminalId, text))
+            if (m_sshTerminalManager->selectionText(currentTerminalId(), text))
             {
-                if (!text.isEmpty()) QApplication::clipboard()->setText(text);
+                if (!text.isEmpty())
+                {
+                    QApplication::clipboard()->setText(text);
+                }
             }
             else
             {
@@ -233,12 +248,12 @@ void MainWindow::openSshTerminal(const SiteProfile &profile)
             }
         });
     connect(terminal, &TerminalWidget::scrollRequested, this,
-        [this, terminalId](int lines) {
-            m_sshTerminalManager->scrollLines(terminalId, lines);
+        [this, currentTerminalId](int lines) {
+            m_sshTerminalManager->scrollLines(currentTerminalId(), lines);
         });
     connect(terminal, &TerminalWidget::resizeRequested, this,
-        [this, terminalId](const TerminalGeometry &geometry) {
-            m_sshTerminalManager->resize(terminalId, geometry);
+        [this, currentTerminalId](const TerminalGeometry &geometry) {
+            m_sshTerminalManager->resize(currentTerminalId(), geometry);
         });
 
     TerminalTab terminalTab;
@@ -254,10 +269,67 @@ void MainWindow::openSshTerminal(const SiteProfile &profile)
     terminal->setFocus(Qt::OtherFocusReason);
 }
 
+void MainWindow::showTerminalTabContextMenu(const QPoint &position)
+{
+    QTabBar *tabBar = m_terminalTabs->tabBar();
+    QWidget *page = m_terminalTabs->widget(tabBar->tabAt(position));
+    if (page == nullptr)
+    {
+        return;
+    }
+    const QString terminalId = page->property("terminalId").toString();
+    const auto found = m_terminalUiSessions.find(terminalId);
+    if (found == m_terminalUiSessions.end())
+    {
+        return;
+    }
+
+    QMenu menu(tabBar);
+    QAction *reconnectAction = menu.addAction(window_shared::fluentIcon("arrow_sync"), "重连");
+    reconnectAction->setEnabled(!found->second.active && !found->second.closeRequested && !m_closePending);
+    if (menu.exec(tabBar->mapToGlobal(position)) == reconnectAction)
+    {
+        reconnectSshTerminal(terminalId);
+    }
+}
+
+void MainWindow::reconnectSshTerminal(const QString &terminalId)
+{
+    const auto found = m_terminalUiSessions.find(terminalId);
+    if (m_closePending || found == m_terminalUiSessions.end()
+        || found->second.active || found->second.closeRequested)
+    {
+        return;
+    }
+
+    TerminalTab &tab = found->second;
+    const QString newTerminalId = m_sshTerminalManager->openSession(tab.profile);
+    if (newTerminalId.isEmpty())
+    {
+        tab.terminal->setStatus(QString("SSH 重连失败。 %1").arg(m_sshTerminalManager->lastError()), true);
+        return;
+    }
+
+    auto session = m_terminalUiSessions.extract(found);
+    session.key() = newTerminalId;
+    session.mapped().active = true;
+    session.mapped().hostKeyConflictDetected = false;
+    session.mapped().hostKeyFingerprint.clear();
+    const auto inserted = m_terminalUiSessions.insert(std::move(session));
+    TerminalTab &reconnectedTab = inserted.position->second;
+    reconnectedTab.page->setProperty("terminalId", newTerminalId);
+    reconnectedTab.terminal->resetSession();
+    reconnectedTab.terminal->setStatus("正在重连 SSH 终端…");
+    reconnectedTab.terminal->setEnabled(true);
+    m_terminalTabs->setCurrentWidget(reconnectedTab.page);
+    m_bottomTabs->setCurrentWidget(m_terminalTabs->parentWidget());
+    reconnectedTab.terminal->setFocus(Qt::OtherFocusReason);
+}
+
 void MainWindow::handleSshHostKeyConflict(const QString &terminalId)
 {
     const auto found = m_terminalUiSessions.find(terminalId);
-    if (found == m_terminalUiSessions.end())
+    if (m_closePending || found == m_terminalUiSessions.end() || !found->second.hostKeyConflictDetected)
     {
         return;
     }
@@ -314,8 +386,7 @@ void MainWindow::handleSshHostKeyConflict(const QString &terminalId)
     }
 
     appendLog("INFO", QString("已删除 SSH 主机旧密钥记录：%1").arg(target));
-    removeTerminalTab(terminalId);
-    openSshTerminal(profile);
+    reconnectSshTerminal(terminalId);
 }
 
 void MainWindow::closeTerminalTab(int index)

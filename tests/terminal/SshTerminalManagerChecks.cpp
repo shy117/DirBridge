@@ -125,7 +125,7 @@ int main(int argc, char **argv)
         &SshTerminalManager::sessionStopped,
         &application,
         [&](const QString &id) {
-            stopped = id == terminalId;
+            stopped = id == terminalId && manager.sessionCount() == 0;
             QTimer::singleShot(20, &application, [&]() {
                 manager.beginShutdown();
             });

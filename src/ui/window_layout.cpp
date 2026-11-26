@@ -162,7 +162,6 @@ void MainWindow::setupQuickConnectBar()
     m_remotePathEdit = new QLineEdit(quickBar);
     m_remotePathEdit->setObjectName("quickRemotePathEdit");
     m_remotePathEdit->setPlaceholderText("远程路径");
-    m_remotePathEdit->setToolTip("连接后打开的远程目录。SFTP 可使用 /home/testuser/remote_test；FTP 测试环境使用 /remote_test。");
     m_remotePathEdit->setMinimumWidth(180);
     m_remotePathEdit->setText("/");
 
@@ -444,6 +443,9 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
     m_terminalTabs->setObjectName("terminalTabs");
     m_terminalTabs->setTabsClosable(true);
     m_terminalTabs->setMovable(true);
+    m_terminalTabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_terminalTabs->tabBar(), &QTabBar::customContextMenuRequested,
+        this, &MainWindow::showTerminalTabContextMenu);
     terminalHostLayout->addWidget(m_terminalTabs);
     connect(
         m_terminalTabs,

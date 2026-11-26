@@ -53,14 +53,16 @@ void showInformationDialog(QWidget *parent, const QString &title, const QString 
  * @param targetPath 已存在同名项目的完整目标路径。
  * @param originalName 原始名称。
  * @param isDirectory 冲突项目是否为文件夹。
- * @return 用户确认的新名称；取消时返回空字符串。
+ * @param overwrite 可选的覆盖决策输出。提供时显示覆盖按钮。
+ * @return 用户确认的新名称。覆盖或取消时返回空字符串。
  */
 QString promptConflictRename(
     QWidget *parent,
     const QString &title,
     const QString &targetPath,
     const QString &originalName,
-    bool isDirectory);
+    bool isDirectory,
+    bool *overwrite = nullptr);
 
 /**
  * @brief 将字节数格式化为适合文件列表展示的大小文本。

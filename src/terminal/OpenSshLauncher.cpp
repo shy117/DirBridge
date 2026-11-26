@@ -175,6 +175,8 @@ OpenSshLaunchResult OpenSshLauncher::build(
     appendOption(spec.arguments, L"RemoteCommand", L"none");
     appendOption(spec.arguments, L"AddKeysToAgent", L"no");
     appendOption(spec.arguments, L"StrictHostKeyChecking", L"accept-new");
+    appendOption(spec.arguments, L"ServerAliveInterval", L"15");
+    appendOption(spec.arguments, L"ServerAliveCountMax", L"3");
 
     if (request.allowLegacySshRsaHostKey)
     {

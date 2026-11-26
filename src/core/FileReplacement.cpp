@@ -6,6 +6,7 @@
 #include <exception>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -57,11 +58,12 @@ std::string transactionToken()
 std::string uniqueRemoteArtifactPath(
     const std::string &parent,
     const std::string &role,
-    const std::set<std::string> &existingNames)
+    const std::set<std::string> &existingNames,
+    bool hidden = true)
 {
     for (int attempt = 0; attempt < 100; ++attempt)
     {
-        const std::string name = ".dirbridge-" + role + '-' + transactionToken() + ".tmp";
+        const std::string name = (hidden ? ".dirbridge-" : "dirbridge-") + role + '-' + transactionToken() + ".tmp";
         if (existingNames.find(name) == existingNames.end())
         {
             return joinRemotePath(parent, name);
@@ -78,13 +80,94 @@ bool containsRemotePath(const std::vector<FileItem> &items, const std::string &p
     });
 }
 
+std::optional<int> remoteFilePermissionMode(const std::string &permissions)
+{
+    constexpr char symbols[] = "rwxrwxrwx";
+    if (permissions.size() < sizeof(symbols) || permissions.front() != '-')
+    {
+        return std::nullopt;
+    }
+
+    int mode = 0;
+    for (std::size_t index = 0; index < sizeof(symbols) - 1; ++index)
+    {
+        const char bit = permissions[index + 1];
+        if (bit == symbols[index])
+        {
+            mode |= 0400 >> index;
+        }
+        else if (bit != '-')
+        {
+            return std::nullopt;
+        }
+    }
+    return mode;
+}
+
+const FileItem *findRemoteItem(const std::vector<FileItem> &items, const std::string &normalizedPath)
+{
+    const auto found = std::find_if(items.begin(), items.end(), [&](const FileItem &item) {
+        return normalizeRemotePath(item.path) == normalizedPath;
+    });
+    return found == items.end() ? nullptr : &*found;
+}
+
+RemoteOperationResult renameRemoteFileToFreePath(
+    RemoteFileSystem &remoteFileSystem,
+    const std::string &source,
+    const std::string &target)
+{
+    // FTP 和 SFTP 后端的重命名可能覆盖目标。先检查目标，避免覆盖已经可见的新项目。
+    try
+    {
+        if (containsRemotePath(remoteFileSystem.listDirectory(remoteParentPath(target)), target))
+        {
+            return {false, "目标路径已被其他文件或目录占用，路径为 " + target};
+        }
+    }
+    catch (const std::exception &error)
+    {
+        return {false, "无法确认目标路径是否可用，路径为 " + target + "。 " + error.what()};
+    }
+    return remoteFileSystem.rename(source, target);
+}
+
+RemoteOperationResult setRemoteFilePermissions(
+    RemoteFileSystem &remoteFileSystem,
+    const std::string &path,
+    int mode)
+{
+    const RemoteOperationResult result = remoteFileSystem.setPermissions(path, mode);
+    if (result.success)
+    {
+        return result;
+    }
+
+    // 服务器可能不支持更改权限，但文件现有权限已经符合要求。
+    try
+    {
+        const std::vector<FileItem> items = remoteFileSystem.listDirectory(remoteParentPath(path));
+        const FileItem *item = findRemoteItem(items, path);
+        if (item != nullptr && item->type == FileItemType::File
+            && remoteFilePermissionMode(item->permissions) == mode)
+        {
+            return {true, "文件权限已符合要求"};
+        }
+    }
+    catch (const std::exception &)
+    {
+        // 读取失败时由调用方按权限设置失败处理。
+    }
+    return result;
+}
+
 RemoteOperationResult cleanupRemoteFile(RemoteFileSystem &remoteFileSystem, const std::string &path)
 {
     try
     {
         if (!containsRemotePath(remoteFileSystem.listDirectory(remoteParentPath(path)), path))
         {
-            return {true, "remote artifact is absent"};
+            return {true, "远程临时文件已不存在"};
         }
     }
     catch (...)
@@ -102,7 +185,7 @@ RemoteOperationResult cleanupRemoteTree(RemoteFileSystem &remoteFileSystem, cons
     }
     catch (const std::exception &error)
     {
-        return {false, std::string("failed to inspect remote directory artifact at ") + path + ": " + error.what()};
+        return {false, std::string("无法检查远程临时目录 ") + path + "。 " + error.what()};
     }
 
     const std::string normalized = normalizeRemotePath(path);
@@ -111,7 +194,7 @@ RemoteOperationResult cleanupRemoteTree(RemoteFileSystem &remoteFileSystem, cons
     });
     if (artifact == parentItems.end())
     {
-        return {true, "remote directory artifact is absent"};
+        return {true, "远程临时目录已不存在"};
     }
     if (artifact->type != FileItemType::Directory)
     {
@@ -125,7 +208,7 @@ RemoteOperationResult cleanupRemoteTree(RemoteFileSystem &remoteFileSystem, cons
     }
     catch (const std::exception &error)
     {
-        return {false, std::string("failed to list remote directory artifact at ") + path + ": " + error.what()};
+        return {false, std::string("无法列出远程临时目录中的内容，目录为 ") + path + "。 " + error.what()};
     }
 
     for (const FileItem &child : children)
@@ -135,7 +218,7 @@ RemoteOperationResult cleanupRemoteTree(RemoteFileSystem &remoteFileSystem, cons
             : remoteFileSystem.removeFile(child.path);
         if (!childResult.success)
         {
-            return {false, "failed to clean remote directory child at " + child.path + ": " + childResult.message};
+            return {false, "清理远程临时目录中的项目失败，路径为 " + child.path + "。 " + childResult.message};
         }
     }
     return remoteFileSystem.removeDirectory(path);
@@ -169,14 +252,14 @@ RemoteOperationResult cleanupLocalFile(const std::filesystem::path &path)
     if (!std::filesystem::exists(path, error))
     {
         return error
-            ? RemoteOperationResult{false, "failed to inspect local artifact at " + localPathText(path) + ": " + error.message()}
-            : RemoteOperationResult{true, "local artifact is absent"};
+            ? RemoteOperationResult{false, "无法检查本地临时文件 " + localPathText(path) + "。 " + error.message()}
+            : RemoteOperationResult{true, "本地临时文件已不存在"};
     }
     if (!std::filesystem::remove(path, error) || error)
     {
-        return {false, "failed to remove local artifact at " + localPathText(path) + ": " + error.message()};
+        return {false, "删除本地临时文件失败，路径为 " + localPathText(path) + "。 " + error.message()};
     }
-    return {true, "local artifact removed"};
+    return {true, "已删除本地临时文件"};
 }
 
 RemoteOperationResult cleanupLocalTree(const std::filesystem::path &path)
@@ -185,17 +268,17 @@ RemoteOperationResult cleanupLocalTree(const std::filesystem::path &path)
     if (!std::filesystem::exists(path, error))
     {
         return error
-            ? RemoteOperationResult{false, "failed to inspect local directory artifact at "
-                    + localPathText(path) + ": " + error.message()}
-            : RemoteOperationResult{true, "local directory artifact is absent"};
+            ? RemoteOperationResult{false, "无法检查本地临时目录 "
+                    + localPathText(path) + "。 " + error.message()}
+            : RemoteOperationResult{true, "本地临时目录已不存在"};
     }
     std::filesystem::remove_all(path, error);
     if (error)
     {
-        return {false, "failed to remove local directory artifact at "
-                + localPathText(path) + ": " + error.message()};
+        return {false, "删除本地临时目录失败，路径为 "
+                + localPathText(path) + "。 " + error.message()};
     }
-    return {true, "local directory artifact removed"};
+    return {true, "已删除本地临时目录"};
 }
 
 bool isValidRemoteChildName(const std::string &name)
@@ -221,7 +304,7 @@ RemoteOperationResult uploadFileReplacing(
     const std::string targetName = remoteBaseName(normalizedTarget);
     if (targetName.empty())
     {
-        return {false, "remote replacement target must be a file"};
+        return {false, "远程覆盖目标必须是文件"};
     }
 
     std::vector<FileItem> siblings;
@@ -231,19 +314,22 @@ RemoteOperationResult uploadFileReplacing(
     }
     catch (const std::exception &error)
     {
-        return {false, std::string("failed to inspect remote replacement target: ") + error.what()};
+        return {false, std::string("无法检查远程覆盖目标。 ") + error.what()};
     }
 
-    const auto target = std::find_if(siblings.begin(), siblings.end(), [&normalizedTarget](const FileItem &item) {
-        return normalizeRemotePath(item.path) == normalizedTarget;
-    });
-    if (target == siblings.end())
+    const FileItem *target = findRemoteItem(siblings, normalizedTarget);
+    if (target == nullptr)
     {
-        return {false, "remote replacement target does not exist: " + normalizedTarget};
+        return {false, "远程覆盖目标不存在，路径为 " + normalizedTarget};
     }
     if (target->type != FileItemType::File)
     {
-        return {false, "remote replacement target is not a regular file: " + normalizedTarget};
+        return {false, "远程覆盖目标必须是普通文件，路径为 " + normalizedTarget};
+    }
+    const std::optional<int> targetMode = remoteFilePermissionMode(target->permissions);
+    if (!targetMode)
+    {
+        return {false, "无法确认远程文件的原权限，路径为 " + normalizedTarget};
     }
 
     std::set<std::string> existingNames;
@@ -251,21 +337,35 @@ RemoteOperationResult uploadFileReplacing(
     {
         existingNames.insert(item.name);
     }
-    const std::string temporaryPath = uniqueRemoteArtifactPath(parent, "upload", existingNames);
+    // 某些 FTP 服务器的目录列表不包含以点开头的文件，权限回查需要能列出临时文件。
+    const std::string temporaryPath = uniqueRemoteArtifactPath(parent, "upload", existingNames, false);
     const std::string backupPath = uniqueRemoteArtifactPath(parent, "backup", existingNames);
     if (temporaryPath.empty() || backupPath.empty() || temporaryPath == backupPath)
     {
-        return {false, "failed to allocate unique remote replacement paths"};
+        return {false, "无法为远程文件分配唯一的临时路径和备份路径"};
     }
 
     const RemoteOperationResult uploadResult = remoteFileSystem.uploadFile(localPath, temporaryPath, std::move(progress));
     if (!uploadResult.success)
     {
         const RemoteOperationResult cleanupResult = cleanupRemoteFile(remoteFileSystem, temporaryPath);
-        std::string message = "temporary remote upload failed at " + temporaryPath + ": " + uploadResult.message;
+        std::string message = "上传到远程临时文件失败，路径为 " + temporaryPath + "。 " + uploadResult.message;
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + temporaryPath + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + temporaryPath + "。 " + cleanupResult.message;
+        }
+        return {false, message};
+    }
+
+    const RemoteOperationResult permissionsResult = setRemoteFilePermissions(remoteFileSystem, temporaryPath, *targetMode);
+    if (!permissionsResult.success)
+    {
+        const RemoteOperationResult cleanupResult = remoteFileSystem.removeFile(temporaryPath);
+        std::string message = "保留远程文件原权限失败，路径为 " + normalizedTarget + "。 "
+            + permissionsResult.message;
+        if (!cleanupResult.success)
+        {
+            message += "。清理临时文件失败，路径为 " + temporaryPath + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -274,42 +374,167 @@ RemoteOperationResult uploadFileReplacing(
     if (!backupResult.success)
     {
         const RemoteOperationResult cleanupResult = cleanupRemoteFile(remoteFileSystem, temporaryPath);
-        std::string message = "failed to move original remote target to backup " + backupPath + ": " + backupResult.message;
+        std::string message = "备份原远程文件失败，备份路径为 " + backupPath + "。 " + backupResult.message;
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + temporaryPath + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + temporaryPath + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
 
-    const RemoteOperationResult replaceResult = remoteFileSystem.rename(temporaryPath, normalizedTarget);
+    const RemoteOperationResult replaceResult = renameRemoteFileToFreePath(remoteFileSystem, temporaryPath, normalizedTarget);
     if (!replaceResult.success)
     {
-        const RemoteOperationResult restoreResult = remoteFileSystem.rename(backupPath, normalizedTarget);
+        const RemoteOperationResult restoreResult = renameRemoteFileToFreePath(remoteFileSystem, backupPath, normalizedTarget);
         const RemoteOperationResult cleanupResult = cleanupRemoteFile(remoteFileSystem, temporaryPath);
         std::string message;
         if (restoreResult.success)
         {
-            message = "remote replacement failed and original target was restored from " + backupPath + ": " + replaceResult.message;
+            message = "覆盖远程文件失败，已从备份恢复原文件，备份路径为 " + backupPath + "。 " + replaceResult.message;
         }
         else
         {
-            message = "remote replacement failed and original target could not be restored from " + backupPath
-                + ": " + restoreResult.message + "; replacement error: " + replaceResult.message;
+            message = "覆盖远程文件失败，且无法从备份恢复原文件，备份路径为 " + backupPath
+                + "。 " + restoreResult.message + "。覆盖错误详情为 " + replaceResult.message;
         }
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + temporaryPath + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + temporaryPath + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
 
-    const RemoteOperationResult cleanupResult = cleanupRemoteFile(remoteFileSystem, backupPath);
+    const RemoteOperationResult cleanupResult = remoteFileSystem.removeFile(backupPath);
     if (!cleanupResult.success)
     {
-        return {false, "remote replacement succeeded but backup cleanup failed at " + backupPath + ": " + cleanupResult.message};
+        return {false, "已覆盖远程文件，清理备份失败，备份路径为 " + backupPath + "。 " + cleanupResult.message};
     }
-    return {true, "remote file replaced safely"};
+    return {true, "已安全覆盖远程文件"};
+}
+
+RemoteOperationResult moveFileReplacing(
+    RemoteFileSystem &remoteFileSystem,
+    const std::string &sourcePath,
+    const std::string &targetPath)
+{
+    const std::string source = normalizeRemotePath(sourcePath);
+    const std::string target = normalizeRemotePath(targetPath);
+    if (source == target || source == "/" || target == "/")
+    {
+        return {false, "移动覆盖需要两个不同的远程文件路径"};
+    }
+
+    const std::string targetParent = remoteParentPath(target);
+    const std::string sourceParent = remoteParentPath(source);
+    std::vector<FileItem> targetItems;
+    std::vector<FileItem> sourceItems;
+    try
+    {
+        targetItems = remoteFileSystem.listDirectory(targetParent);
+        sourceItems = remoteFileSystem.listDirectory(sourceParent);
+    }
+    catch (const std::exception &error)
+    {
+        return {false, std::string("无法检查远程移动覆盖的源文件或目标文件。 ") + error.what()};
+    }
+
+    const FileItem *sourceItem = findRemoteItem(sourceItems, source);
+    const FileItem *targetItem = findRemoteItem(targetItems, target);
+    if (sourceItem == nullptr || sourceItem->type != FileItemType::File
+        || targetItem == nullptr || targetItem->type != FileItemType::File)
+    {
+        return {false, "移动覆盖的源和目标都必须是已存在的普通文件"};
+    }
+
+    const std::optional<int> sourceMode = remoteFilePermissionMode(sourceItem->permissions);
+    const std::optional<int> targetMode = remoteFilePermissionMode(targetItem->permissions);
+    if (!sourceMode || !targetMode)
+    {
+        return {false, "无法确认远程源文件或目标文件的原权限"};
+    }
+
+    std::set<std::string> existingNames;
+    for (const FileItem &item : targetItems)
+    {
+        existingNames.insert(item.name);
+    }
+    const std::string backup = uniqueRemoteArtifactPath(targetParent, "backup", existingNames);
+    existingNames.clear();
+    for (const FileItem &item : sourceItems)
+    {
+        existingNames.insert(item.name);
+    }
+    const std::string stagedSource = uniqueRemoteArtifactPath(sourceParent, "move", existingNames, false);
+    if (backup.empty() || stagedSource.empty())
+    {
+        return {false, "无法为远程移动覆盖分配唯一的临时路径和备份路径"};
+    }
+
+    const RemoteOperationResult stageResult = renameRemoteFileToFreePath(remoteFileSystem, source, stagedSource);
+    if (!stageResult.success)
+    {
+        return {false, "暂存远程源文件失败，暂存路径为 " + stagedSource + "。 " + stageResult.message};
+    }
+
+    const auto restoreSource = [&](std::string &message) {
+        if (sourceMode != targetMode)
+        {
+            const RemoteOperationResult restoreMode = setRemoteFilePermissions(remoteFileSystem, stagedSource, *sourceMode);
+            if (!restoreMode.success)
+            {
+                message += "。无法恢复源文件原权限，暂存文件位于 " + stagedSource + "。 " + restoreMode.message;
+                return;
+            }
+        }
+        const RemoteOperationResult restored = renameRemoteFileToFreePath(remoteFileSystem, stagedSource, source);
+        if (!restored.success)
+        {
+            message += "。无法恢复源文件，暂存文件位于 " + stagedSource + "。 " + restored.message;
+        }
+    };
+
+    if (sourceMode != targetMode)
+    {
+        const RemoteOperationResult permissions = setRemoteFilePermissions(remoteFileSystem, stagedSource, *targetMode);
+        if (!permissions.success)
+        {
+            std::string message = "保留目标文件原权限失败。 " + permissions.message;
+            restoreSource(message);
+            return {false, message};
+        }
+    }
+
+    const RemoteOperationResult backupResult = renameRemoteFileToFreePath(remoteFileSystem, target, backup);
+    if (!backupResult.success)
+    {
+        std::string message = "备份原远程文件失败，备份路径为 " + backup + "。 " + backupResult.message;
+        restoreSource(message);
+        return {false, message};
+    }
+
+    const RemoteOperationResult moveResult = renameRemoteFileToFreePath(remoteFileSystem, stagedSource, target);
+    if (!moveResult.success)
+    {
+        std::string message = "移动暂存文件到目标路径失败。 " + moveResult.message;
+        const RemoteOperationResult restoreTarget = renameRemoteFileToFreePath(remoteFileSystem, backup, target);
+        if (!restoreTarget.success)
+        {
+            message += "。无法恢复原目标文件，备份位于 " + backup + "。 " + restoreTarget.message;
+        }
+        else
+        {
+            message += "。已从备份恢复原目标文件";
+        }
+        restoreSource(message);
+        return {false, message};
+    }
+
+    const RemoteOperationResult cleanupResult = remoteFileSystem.removeFile(backup);
+    if (!cleanupResult.success)
+    {
+        return {false, "已移动并覆盖远程文件，清理备份失败，备份路径为 " + backup + "。 " + cleanupResult.message};
+    }
+    return {true, "已移动并覆盖远程文件"};
 }
 
 RemoteOperationResult uploadDirectoryReplacing(
@@ -324,7 +549,7 @@ RemoteOperationResult uploadDirectoryReplacing(
     const std::filesystem::file_status sourceStatus = std::filesystem::symlink_status(sourcePath, localError);
     if (localError || !std::filesystem::is_directory(sourceStatus))
     {
-        return {false, "local directory replacement source is not a regular directory: " + localDirectoryPath};
+        return {false, "用于覆盖的本地源必须是普通目录，路径为 " + localDirectoryPath};
     }
 
     struct LocalEntry
@@ -349,7 +574,7 @@ RemoteOperationResult uploadDirectoryReplacing(
         }
         if (std::filesystem::is_symlink(entryStatus))
         {
-            return {false, "symbolic links are not supported in directory replacement: " + localPathText(entryPath)};
+            return {false, "覆盖目录时不支持符号链接，路径为 " + localPathText(entryPath)};
         }
 
         LocalEntry entry;
@@ -364,7 +589,7 @@ RemoteOperationResult uploadDirectoryReplacing(
         {
             if (!std::filesystem::is_regular_file(entryStatus))
             {
-                return {false, "unsupported local directory entry: " + localPathText(entryPath)};
+                return {false, "不支持的本地目录项目，路径为 " + localPathText(entryPath)};
             }
             const std::uintmax_t size = std::filesystem::file_size(entryPath, localError);
             if (localError || size > static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max()))
@@ -374,7 +599,7 @@ RemoteOperationResult uploadDirectoryReplacing(
             entry.size = static_cast<std::int64_t>(size);
             if (entry.size > std::numeric_limits<std::int64_t>::max() - totalBytes)
             {
-                return {false, "local directory replacement source is too large to report progress: " + localDirectoryPath};
+                return {false, "本地源目录总大小超出进度统计范围，路径为 " + localDirectoryPath};
             }
             totalBytes += entry.size;
         }
@@ -383,7 +608,7 @@ RemoteOperationResult uploadDirectoryReplacing(
     }
     if (localError)
     {
-        return {false, "failed to inspect local directory replacement source at " + localDirectoryPath + ": " + localError.message()};
+        return {false, "无法检查用于覆盖的本地源目录 " + localDirectoryPath + "。 " + localError.message()};
     }
 
     const std::string normalizedTarget = normalizeRemotePath(remoteDirectoryPath);
@@ -391,7 +616,7 @@ RemoteOperationResult uploadDirectoryReplacing(
     const std::string targetName = remoteBaseName(normalizedTarget);
     if (targetName.empty())
     {
-        return {false, "remote directory replacement target must not be the root directory"};
+        return {false, "远程覆盖目标不能是根目录"};
     }
 
     std::vector<FileItem> siblings;
@@ -401,18 +626,18 @@ RemoteOperationResult uploadDirectoryReplacing(
     }
     catch (const std::exception &error)
     {
-        return {false, std::string("failed to inspect remote directory replacement target: ") + error.what()};
+        return {false, std::string("无法检查远程覆盖目标目录。 ") + error.what()};
     }
     const auto target = std::find_if(siblings.begin(), siblings.end(), [&normalizedTarget](const FileItem &item) {
         return normalizeRemotePath(item.path) == normalizedTarget;
     });
     if (target == siblings.end())
     {
-        return {false, "remote directory replacement target does not exist: " + normalizedTarget};
+        return {false, "远程覆盖目标目录不存在，路径为 " + normalizedTarget};
     }
     if (target->type != FileItemType::Directory)
     {
-        return {false, "remote directory replacement target is not a directory: " + normalizedTarget};
+        return {false, "远程覆盖目标必须是目录，路径为 " + normalizedTarget};
     }
 
     std::set<std::string> existingNames;
@@ -424,21 +649,21 @@ RemoteOperationResult uploadDirectoryReplacing(
     const std::string backupPath = uniqueRemoteArtifactPath(parent, "backup-directory", existingNames);
     if (temporaryPath.empty() || backupPath.empty() || temporaryPath == backupPath)
     {
-        return {false, "failed to allocate unique remote directory replacement paths"};
+        return {false, "无法为远程目录分配唯一的临时路径和备份路径"};
     }
 
     const RemoteOperationResult createTemporaryResult = remoteFileSystem.createDirectory(temporaryPath);
     if (!createTemporaryResult.success)
     {
-        return {false, "failed to create temporary remote directory at " + temporaryPath + ": " + createTemporaryResult.message};
+        return {false, "创建远程临时目录失败，路径为 " + temporaryPath + "。 " + createTemporaryResult.message};
     }
 
     const auto failAndCleanTemporary = [&](const std::string &message) {
         const RemoteOperationResult cleanupResult = cleanupRemoteTree(remoteFileSystem, temporaryPath);
         return cleanupResult.success
             ? RemoteOperationResult{false, message}
-            : RemoteOperationResult{false, message + "; temporary directory cleanup failed at "
-                    + temporaryPath + ": " + cleanupResult.message};
+            : RemoteOperationResult{false, message + "。清理临时目录失败，路径为 "
+                    + temporaryPath + "。 " + cleanupResult.message};
     };
 
     if (entryProgress)
@@ -462,14 +687,14 @@ RemoteOperationResult uploadDirectoryReplacing(
     };
     if (!notifyProgress(0))
     {
-        return failAndCleanTemporary("remote directory replacement was canceled before upload");
+        return failAndCleanTemporary("上传前已取消覆盖远程目录");
     }
 
     for (const LocalEntry &entry : localEntries)
     {
         if (!notifyProgress(completedBytes))
         {
-            return failAndCleanTemporary("remote directory replacement was canceled during upload");
+            return failAndCleanTemporary("上传过程中已取消覆盖远程目录");
         }
         const std::string remoteEntryPath = joinRemotePath(temporaryPath, entry.relativePath);
         if (entry.directory)
@@ -478,7 +703,7 @@ RemoteOperationResult uploadDirectoryReplacing(
             if (!createResult.success)
             {
                 return failAndCleanTemporary(
-                    "failed to create temporary remote subdirectory at " + remoteEntryPath + ": " + createResult.message);
+                    "创建远程临时子目录失败，路径为 " + remoteEntryPath + "。 " + createResult.message);
             }
             continue;
         }
@@ -521,7 +746,7 @@ RemoteOperationResult uploadDirectoryReplacing(
                     DirectoryEntryTransferState::Failed);
             }
             return failAndCleanTemporary(
-                "failed to upload temporary remote directory file at " + remoteEntryPath + ": " + uploadResult.message);
+                "上传文件到远程临时目录失败，文件路径为 " + remoteEntryPath + "。 " + uploadResult.message);
         }
         if (entryProgress)
         {
@@ -531,14 +756,14 @@ RemoteOperationResult uploadDirectoryReplacing(
     }
     if (!notifyProgress(totalBytes))
     {
-        return failAndCleanTemporary("remote directory replacement was canceled after upload");
+        return failAndCleanTemporary("上传完成后已取消覆盖远程目录");
     }
 
     const RemoteOperationResult backupResult = remoteFileSystem.rename(normalizedTarget, backupPath);
     if (!backupResult.success)
     {
         return failAndCleanTemporary(
-            "failed to move original remote directory to backup " + backupPath + ": " + backupResult.message);
+            "备份原远程目录失败，备份路径为 " + backupPath + "。 " + backupResult.message);
     }
 
     const RemoteOperationResult replaceResult = remoteFileSystem.rename(temporaryPath, normalizedTarget);
@@ -547,13 +772,13 @@ RemoteOperationResult uploadDirectoryReplacing(
         const RemoteOperationResult restoreResult = remoteFileSystem.rename(backupPath, normalizedTarget);
         const RemoteOperationResult cleanupResult = cleanupRemoteTree(remoteFileSystem, temporaryPath);
         std::string message = restoreResult.success
-            ? "remote directory replacement failed and original directory was restored from " + backupPath
-                + ": " + replaceResult.message
-            : "remote directory replacement failed and original directory could not be restored from " + backupPath
-                + ": " + restoreResult.message + "; replacement error: " + replaceResult.message;
+            ? "覆盖远程目录失败，已从备份恢复原目录，备份路径为 " + backupPath
+                + "。 " + replaceResult.message
+            : "覆盖远程目录失败，且无法从备份恢复原目录，备份路径为 " + backupPath
+                + "。 " + restoreResult.message + "。覆盖错误详情为 " + replaceResult.message;
         if (!cleanupResult.success)
         {
-            message += "; temporary directory cleanup failed at " + temporaryPath + ": " + cleanupResult.message;
+            message += "。清理临时目录失败，路径为 " + temporaryPath + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -561,10 +786,10 @@ RemoteOperationResult uploadDirectoryReplacing(
     const RemoteOperationResult cleanupResult = cleanupRemoteTree(remoteFileSystem, backupPath);
     if (!cleanupResult.success)
     {
-        return {false, "remote directory replacement succeeded but backup cleanup failed at "
-                + backupPath + ": " + cleanupResult.message};
+        return {false, "已覆盖远程目录，清理备份失败，备份路径为 "
+                + backupPath + "。 " + cleanupResult.message};
     }
-    return {true, "remote directory replaced safely"};
+    return {true, "已安全覆盖远程目录"};
 }
 
 RemoteOperationResult downloadDirectoryReplacing(
@@ -579,14 +804,14 @@ RemoteOperationResult downloadDirectoryReplacing(
     const std::filesystem::file_status targetStatus = std::filesystem::symlink_status(targetPath, localError);
     if (localError || !std::filesystem::is_directory(targetStatus) || std::filesystem::is_symlink(targetStatus))
     {
-        return {false, "local directory replacement target is not a regular directory: " + localDirectoryPath};
+        return {false, "本地覆盖目标必须是普通目录，路径为 " + localDirectoryPath};
     }
 
     const std::string normalizedSource = normalizeRemotePath(remoteDirectoryPath);
     const std::string sourceName = remoteBaseName(normalizedSource);
     if (sourceName.empty())
     {
-        return {false, "remote directory replacement source must not be the root directory"};
+        return {false, "用于覆盖的远程源目录不能是根目录"};
     }
 
     std::vector<FileItem> sourceSiblings;
@@ -596,14 +821,14 @@ RemoteOperationResult downloadDirectoryReplacing(
     }
     catch (const std::exception &error)
     {
-        return {false, std::string("failed to inspect remote directory replacement source: ") + error.what()};
+        return {false, std::string("无法检查用于覆盖的远程源目录。 ") + error.what()};
     }
     const auto source = std::find_if(sourceSiblings.begin(), sourceSiblings.end(), [&normalizedSource](const FileItem &item) {
         return normalizeRemotePath(item.path) == normalizedSource;
     });
     if (source == sourceSiblings.end() || source->type != FileItemType::Directory)
     {
-        return {false, "remote directory replacement source is not a directory: " + normalizedSource};
+        return {false, "用于覆盖的远程源必须是目录，路径为 " + normalizedSource};
     }
 
     struct RemoteEntry
@@ -624,7 +849,7 @@ RemoteOperationResult downloadDirectoryReplacing(
         const std::string normalizedPath = normalizeRemotePath(remotePath);
         if (!visitedDirectories.insert(normalizedPath).second)
         {
-            scanError = "remote directory replacement source contains a directory cycle at " + normalizedPath;
+            scanError = "远程源目录存在循环引用，路径为 " + normalizedPath;
             return false;
         }
 
@@ -635,8 +860,8 @@ RemoteOperationResult downloadDirectoryReplacing(
         }
         catch (const std::exception &error)
         {
-            scanError = std::string("failed to list remote directory replacement source at ")
-                + normalizedPath + ": " + error.what();
+            scanError = std::string("无法列出远程源目录中的内容，目录为 ")
+                + normalizedPath + "。 " + error.what();
             return false;
         }
 
@@ -644,14 +869,14 @@ RemoteOperationResult downloadDirectoryReplacing(
         {
             if (!isValidRemoteChildName(child.name))
             {
-                scanError = "remote directory replacement source contains an invalid child name at "
+                scanError = "远程源目录中包含无效的子项目名称，路径为 "
                     + normalizedPath;
                 return false;
             }
             const std::string expectedRemotePath = joinRemotePath(normalizedPath, child.name);
             if (normalizeRemotePath(child.path) != expectedRemotePath)
             {
-                scanError = "remote directory replacement source contains an inconsistent child path: " + child.path;
+                scanError = "远程源目录中的子项目路径与预期不符，路径为 " + child.path;
                 return false;
             }
 
@@ -671,7 +896,7 @@ RemoteOperationResult downloadDirectoryReplacing(
             }
             if (child.type != FileItemType::File && child.type != FileItemType::Other)
             {
-                scanError = "unsupported remote directory entry at " + expectedRemotePath;
+                scanError = "不支持的远程目录项目，路径为 " + expectedRemotePath;
                 return false;
             }
             if (entry.size < 0)
@@ -680,7 +905,7 @@ RemoteOperationResult downloadDirectoryReplacing(
             }
             else if (entry.size > std::numeric_limits<std::int64_t>::max() - totalBytes)
             {
-                scanError = "remote directory replacement source is too large to report progress: " + normalizedSource;
+                scanError = "远程源目录总大小超出进度统计范围，路径为 " + normalizedSource;
                 return false;
             }
             else
@@ -705,21 +930,21 @@ RemoteOperationResult downloadDirectoryReplacing(
     const std::filesystem::path backupPath = uniqueLocalArtifactPath(parent, "backup-directory");
     if (temporaryPath.empty() || backupPath.empty() || temporaryPath == backupPath)
     {
-        return {false, "failed to allocate unique local directory replacement paths"};
+        return {false, "无法为本地目录分配唯一的临时路径和备份路径"};
     }
 
     std::filesystem::create_directory(temporaryPath, localError);
     if (localError)
     {
-        return {false, "failed to create temporary local directory at "
-                + localPathText(temporaryPath) + ": " + localError.message()};
+        return {false, "创建本地临时目录失败，路径为 "
+                + localPathText(temporaryPath) + "。 " + localError.message()};
     }
     const auto failAndCleanTemporary = [&](const std::string &message) {
         const RemoteOperationResult cleanupResult = cleanupLocalTree(temporaryPath);
         return cleanupResult.success
             ? RemoteOperationResult{false, message}
-            : RemoteOperationResult{false, message + "; temporary directory cleanup failed at "
-                    + localPathText(temporaryPath) + ": " + cleanupResult.message};
+            : RemoteOperationResult{false, message + "。清理临时目录失败，路径为 "
+                    + localPathText(temporaryPath) + "。 " + cleanupResult.message};
     };
 
     if (entryProgress)
@@ -743,14 +968,14 @@ RemoteOperationResult downloadDirectoryReplacing(
     };
     if (!notifyProgress(0))
     {
-        return failAndCleanTemporary("local directory replacement was canceled before download");
+        return failAndCleanTemporary("下载前已取消覆盖本地目录");
     }
 
     for (const RemoteEntry &entry : remoteEntries)
     {
         if (!notifyProgress(completedBytes))
         {
-            return failAndCleanTemporary("local directory replacement was canceled during download");
+            return failAndCleanTemporary("下载过程中已取消覆盖本地目录");
         }
         const std::filesystem::path localEntryPath = temporaryPath / entry.relativePath;
         if (entry.directory)
@@ -758,8 +983,8 @@ RemoteOperationResult downloadDirectoryReplacing(
             std::filesystem::create_directory(localEntryPath, localError);
             if (localError)
             {
-                return failAndCleanTemporary("failed to create temporary local subdirectory at "
-                    + localPathText(localEntryPath) + ": " + localError.message());
+                return failAndCleanTemporary("创建本地临时子目录失败，路径为 "
+                    + localPathText(localEntryPath) + "。 " + localError.message());
             }
             continue;
         }
@@ -800,8 +1025,8 @@ RemoteOperationResult downloadDirectoryReplacing(
                     entry.size,
                     DirectoryEntryTransferState::Failed);
             }
-            return failAndCleanTemporary("failed to download temporary local directory file at "
-                + localPathText(localEntryPath) + ": " + downloadResult.message);
+            return failAndCleanTemporary("下载文件到本地临时目录失败，文件路径为 "
+                + localPathText(localEntryPath) + "。 " + downloadResult.message);
         }
         if (entryProgress)
         {
@@ -815,7 +1040,7 @@ RemoteOperationResult downloadDirectoryReplacing(
     }
     if (!notifyProgress(totalBytesKnown ? totalBytes : completedBytes))
     {
-        return failAndCleanTemporary("local directory replacement was canceled after download");
+        return failAndCleanTemporary("下载完成后已取消覆盖本地目录");
     }
 
     localError.clear();
@@ -823,14 +1048,14 @@ RemoteOperationResult downloadDirectoryReplacing(
     if (localError || !std::filesystem::is_directory(currentTargetStatus)
         || std::filesystem::is_symlink(currentTargetStatus))
     {
-        return failAndCleanTemporary("local directory replacement target changed before replacement: " + localDirectoryPath);
+        return failAndCleanTemporary("本地目标目录在覆盖前已发生变化，路径为 " + localDirectoryPath);
     }
 
     std::filesystem::rename(targetPath, backupPath, localError);
     if (localError)
     {
-        return failAndCleanTemporary("failed to move original local directory to backup "
-            + localPathText(backupPath) + ": " + localError.message());
+        return failAndCleanTemporary("备份原本地目录失败，备份路径为 "
+            + localPathText(backupPath) + "。 " + localError.message());
     }
 
     localError.clear();
@@ -842,14 +1067,14 @@ RemoteOperationResult downloadDirectoryReplacing(
         std::filesystem::rename(backupPath, targetPath, restoreError);
         const RemoteOperationResult cleanupResult = cleanupLocalTree(temporaryPath);
         std::string message = !restoreError
-            ? "local directory replacement failed and original directory was restored from "
-                + localPathText(backupPath) + ": " + replaceError
-            : "local directory replacement failed and original directory could not be restored from "
-                + localPathText(backupPath) + ": " + restoreError.message() + "; replacement error: " + replaceError;
+            ? "覆盖本地目录失败，已从备份恢复原目录，备份路径为 "
+                + localPathText(backupPath) + "。 " + replaceError
+            : "覆盖本地目录失败，且无法从备份恢复原目录，备份路径为 "
+                + localPathText(backupPath) + "。 " + restoreError.message() + "。覆盖错误详情为 " + replaceError;
         if (!cleanupResult.success)
         {
-            message += "; temporary directory cleanup failed at "
-                + localPathText(temporaryPath) + ": " + cleanupResult.message;
+            message += "。清理临时目录失败，路径为 "
+                + localPathText(temporaryPath) + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -857,10 +1082,10 @@ RemoteOperationResult downloadDirectoryReplacing(
     const RemoteOperationResult cleanupResult = cleanupLocalTree(backupPath);
     if (!cleanupResult.success)
     {
-        return {false, "local directory replacement succeeded but backup cleanup failed at "
-                + localPathText(backupPath) + ": " + cleanupResult.message};
+        return {false, "已覆盖本地目录，清理备份失败，备份路径为 "
+                + localPathText(backupPath) + "。 " + cleanupResult.message};
     }
-    return {true, "local directory replaced safely"};
+    return {true, "已安全覆盖本地目录"};
 }
 
 RemoteOperationResult downloadFileReplacing(
@@ -874,7 +1099,7 @@ RemoteOperationResult downloadFileReplacing(
     const std::filesystem::file_status targetStatus = std::filesystem::symlink_status(targetPath, error);
     if (error || !std::filesystem::is_regular_file(targetStatus))
     {
-        return {false, "local replacement target is not a regular file: " + localPath};
+        return {false, "本地覆盖目标必须是普通文件，路径为 " + localPath};
     }
 
     const std::filesystem::path parent = targetPath.has_parent_path()
@@ -884,7 +1109,7 @@ RemoteOperationResult downloadFileReplacing(
     const std::filesystem::path backupPath = uniqueLocalArtifactPath(parent, "backup");
     if (temporaryPath.empty() || backupPath.empty() || temporaryPath == backupPath)
     {
-        return {false, "failed to allocate unique local replacement paths"};
+        return {false, "无法为本地文件分配唯一的临时路径和备份路径"};
     }
 
     const RemoteOperationResult downloadResult = remoteFileSystem.downloadFile(
@@ -894,10 +1119,10 @@ RemoteOperationResult downloadFileReplacing(
     if (!downloadResult.success)
     {
         const RemoteOperationResult cleanupResult = cleanupLocalFile(temporaryPath);
-        std::string message = "temporary local download failed at " + localPathText(temporaryPath) + ": " + downloadResult.message;
+        std::string message = "下载到本地临时文件失败，路径为 " + localPathText(temporaryPath) + "。 " + downloadResult.message;
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + localPathText(temporaryPath) + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + localPathText(temporaryPath) + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -907,10 +1132,10 @@ RemoteOperationResult downloadFileReplacing(
     if (error || !std::filesystem::is_regular_file(currentTargetStatus))
     {
         const RemoteOperationResult cleanupResult = cleanupLocalFile(temporaryPath);
-        std::string message = "local replacement target changed before replacement: " + localPath;
+        std::string message = "本地目标文件在覆盖前已发生变化，路径为 " + localPath;
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + localPathText(temporaryPath) + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + localPathText(temporaryPath) + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -919,10 +1144,10 @@ RemoteOperationResult downloadFileReplacing(
     if (error)
     {
         const RemoteOperationResult cleanupResult = cleanupLocalFile(temporaryPath);
-        std::string message = "failed to move original local target to backup " + localPathText(backupPath) + ": " + error.message();
+        std::string message = "备份原本地文件失败，备份路径为 " + localPathText(backupPath) + "。 " + error.message();
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + localPathText(temporaryPath) + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + localPathText(temporaryPath) + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -938,17 +1163,17 @@ RemoteOperationResult downloadFileReplacing(
         std::string message;
         if (!restoreError)
         {
-            message = "local replacement failed and original target was restored from " + localPathText(backupPath)
-                + ": " + replaceError;
+            message = "覆盖本地文件失败，已从备份恢复原文件，备份路径为 " + localPathText(backupPath)
+                + "。 " + replaceError;
         }
         else
         {
-            message = "local replacement failed and original target could not be restored from " + localPathText(backupPath)
-                + ": " + restoreError.message() + "; replacement error: " + replaceError;
+            message = "覆盖本地文件失败，且无法从备份恢复原文件，备份路径为 " + localPathText(backupPath)
+                + "。 " + restoreError.message() + "。覆盖错误详情为 " + replaceError;
         }
         if (!cleanupResult.success)
         {
-            message += "; temporary artifact cleanup failed at " + localPathText(temporaryPath) + ": " + cleanupResult.message;
+            message += "。清理临时文件失败，路径为 " + localPathText(temporaryPath) + "。 " + cleanupResult.message;
         }
         return {false, message};
     }
@@ -956,9 +1181,9 @@ RemoteOperationResult downloadFileReplacing(
     const RemoteOperationResult cleanupResult = cleanupLocalFile(backupPath);
     if (!cleanupResult.success)
     {
-        return {false, "local replacement succeeded but backup cleanup failed at " + localPathText(backupPath)
-                + ": " + cleanupResult.message};
+        return {false, "已覆盖本地文件，清理备份失败，备份路径为 " + localPathText(backupPath)
+                + "。 " + cleanupResult.message};
     }
-    return {true, "local file replaced safely"};
+    return {true, "已安全覆盖本地文件"};
 }
 }

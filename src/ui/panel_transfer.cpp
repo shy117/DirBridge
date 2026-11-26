@@ -337,7 +337,9 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         {
             return true;
         }
-        const int row = m_table->rowAt(position.y());
+        const int row = m_mode == Mode::RemotePlaceholder
+            ? m_table->indexAt(position).row()
+            : m_table->rowAt(position.y());
         QTableWidgetItem *nameItem = row < 0 ? nullptr : m_table->item(row, 0);
         if (isParentDirectoryItem(nameItem))
         {
@@ -902,7 +904,7 @@ QString FilePanel::remoteDropTargetDirectory(const QPoint &position) const
         return {};
     }
 
-    const int row = m_table->rowAt(position.y());
+    const int row = m_table->indexAt(position).row();
     if (row < 0)
     {
         return m_currentPath.isEmpty() ? "/" : m_currentPath;

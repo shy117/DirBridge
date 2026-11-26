@@ -225,6 +225,8 @@ private:
     void showRemoteTabContextMenu(const QPoint &position);
     void setupSshTerminalManager();
     void openSshTerminal(const SiteProfile &profile);
+    void showTerminalTabContextMenu(const QPoint &position);
+    void reconnectSshTerminal(const QString &terminalId);
     void handleSshHostKeyConflict(const QString &terminalId);
     void closeTerminalTab(int index);
     void removeTerminalTab(const QString &terminalId);
@@ -307,7 +309,8 @@ private:
         const QString &targetPath,
         const QString &originalName,
         bool isDirectory,
-        const std::function<bool(const QString &)> &targetNameExists) const;
+        const std::function<bool(const QString &)> &targetNameExists,
+        bool *overwrite = nullptr) const;
     void setRemoteConnectionState(RemoteSession &session, bool connected, const QString &message);
     void updateFileSplitterLayout();
     void setAllFileTreesVisible(bool visible);

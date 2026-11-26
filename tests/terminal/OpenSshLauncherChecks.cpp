@@ -128,6 +128,10 @@ int main()
             && hasOption(*defaultResult.spec,
                 L"StrictHostKeyChecking=accept-new"),
         "fixed safety options are present");
+    reporter.check(
+        hasOption(*defaultResult.spec, L"ServerAliveInterval=15")
+            && hasOption(*defaultResult.spec, L"ServerAliveCountMax=3"),
+        "unresponsive SSH connections should time out after three keepalive probes");
 
     request.allowLegacySshRsaHostKey = true;
     const auto legacyHostKeyResult = OpenSshLauncher::build(request, config);

@@ -1,5 +1,6 @@
 #include "ui/MainWindow.h"
 
+#include "core/FileReplacement.h"
 #include "protocol/CurlRemoteFileSystem.h"
 #include "ui/FilePanel.h"
 #include "ui/window_shared.h"
@@ -997,7 +998,7 @@ void MainWindow::setRemotePermissions(RemoteSession &session, const QString &pat
 }
 
 /**
- * @brief 将单个远程项目移动到目标远程目录，并在重名时要求改名。
+ * @brief 将单个远程项目移动到目标目录。普通文件重名时可选择改名或覆盖。
  * @param session 目标远程会话。
  * @param sourceItems 带文件类型的待移动远程项目；仅接受一个项目。
  * @param targetDirectory 目标远程目录。
@@ -1018,20 +1019,23 @@ void MainWindow::moveRemotePaths(
         return;
     }
 
-    auto reportMoveError = [this](const QString &detail) {
+    const QString sessionId = session.id;
+    const std::shared_ptr<RemoteFileSystem> fileSystem = session.fileSystem;
+    auto reportMoveError = [this](const QString &detail, bool showDetail = false) {
         appendLog("ERROR", QString("远程移动失败：%1").arg(detail));
-        showWarningMessage("远程移动失败", userFacingRemoteError(detail));
+        showWarningMessage("远程移动失败", showDetail ? detail : userFacingRemoteError(detail));
     };
 
-    auto findTargetItem = [&session](
+    auto findTargetItem = [&fileSystem](
                               const QString &directory,
                               const QString &name,
                               bool *exists,
-                              QString *errorMessage) {
+                              QString *errorMessage,
+                              FileItem *matchedItem = nullptr) {
         *exists = false;
         try
         {
-            const std::vector<FileItem> siblings = session.fileSystem->listDirectory(directory.toStdString());
+            const std::vector<FileItem> siblings = fileSystem->listDirectory(directory.toStdString());
             for (const FileItem &candidate : siblings)
             {
                 if (QString::fromStdString(candidate.name) != name)
@@ -1039,6 +1043,10 @@ void MainWindow::moveRemotePaths(
                     continue;
                 }
                 *exists = true;
+                if (matchedItem != nullptr)
+                {
+                    *matchedItem = candidate;
+                }
                 break;
             }
             return true;
@@ -1076,13 +1084,18 @@ void MainWindow::moveRemotePaths(
 
     bool targetExists = false;
     QString lookupError;
-    if (!findTargetItem(targetDirectory, remoteBaseName(targetPath), &targetExists, &lookupError))
+    FileItem targetItem;
+    if (!findTargetItem(targetDirectory, remoteBaseName(targetPath), &targetExists, &lookupError, &targetItem))
     {
         reportMoveError(lookupError);
         return;
     }
+    bool overwrite = false;
     if (targetExists)
     {
+        FileItem currentSource;
+        const bool allowOverwrite = !sourceItem.isDirectory && targetItem.type == FileItemType::File
+            && remotePathExists(session, sourcePath, &currentSource) && currentSource.type == FileItemType::File;
         lookupError.clear();
         const QString newName = promptConflictRename(
             "远程移动重名",
@@ -1096,31 +1109,50 @@ void MainWindow::moveRemotePaths(
                     return false;
                 }
                 return exists;
-            });
+            },
+            allowOverwrite ? &overwrite : nullptr);
         if (!lookupError.isEmpty())
         {
             reportMoveError(lookupError);
             return;
         }
-        if (newName.isEmpty())
+        if (!overwrite)
         {
-            appendLog("INFO", QString("远程移动已取消：%1").arg(sourcePath));
-            return;
+            if (newName.isEmpty())
+            {
+                appendLog("INFO", QString("远程移动已取消：%1").arg(sourcePath));
+                return;
+            }
+            targetPath = joinRemotePath(targetDirectory, newName);
         }
-        targetPath = joinRemotePath(targetDirectory, newName);
     }
 
-    const RemoteOperationResult result = session.fileSystem->rename(
-        sourcePath.toStdString(),
-        targetPath.toStdString());
+    RemoteSession *currentSession = remoteSessionById(sessionId.toStdString());
+    if (m_closePending || currentSession == nullptr || !currentSession->connected || currentSession->fileSystem != fileSystem)
+    {
+        return;
+    }
+    if (overwrite && hasRunningTransferForSession(sessionId))
+    {
+        reportMoveError("当前远程会话正在执行其他操作，请等待完成后再移动覆盖。", true);
+        return;
+    }
+
+    const RemoteOperationResult result = overwrite
+        ? file_replacement::moveFileReplacing(*fileSystem, sourcePath.toStdString(), targetPath.toStdString())
+        : fileSystem->rename(sourcePath.toStdString(), targetPath.toStdString());
     if (!result.success)
     {
-        reportMoveError(QString::fromStdString(result.message));
+        if (overwrite)
+        {
+            loadRemotePath(*currentSession, currentSession->currentPath, false);
+        }
+        reportMoveError(QString::fromStdString(result.message), overwrite);
         return;
     }
 
     appendLog("INFO", QString("远程项目已移动：%1 -> %2").arg(sourcePath, targetPath));
-    loadRemotePath(session, session.currentPath, false);
+    loadRemotePath(*currentSession, currentSession->currentPath, false);
 }
 
 /**

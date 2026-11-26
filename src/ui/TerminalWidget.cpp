@@ -162,6 +162,21 @@ void TerminalWidget::setStatus(const QString &message, bool error)
     update();
 }
 
+void TerminalWidget::appendStatus(const QString &message)
+{
+    setStatus(m_status.isEmpty() ? message : m_status + '\n' + message, m_statusError);
+}
+
+void TerminalWidget::resetSession()
+{
+    m_selectionRequestId = 0;
+    m_selectionScrollDirection = 0;
+    m_requestedScrollOffset = 0;
+    m_preedit.clear();
+    setSnapshot({});
+    m_resizeTimer.start();
+}
+
 bool TerminalWidget::event(QEvent *event)
 {
     if (event->type() == QEvent::KeyPress)

@@ -1014,7 +1014,8 @@ bool remoteTreeContainsText(QTreeWidget *tree, const QString &text)
  * @param status 本地化状态文本，例如“已完成”。
  * @return 存在匹配的传输行时返回 true。
  */
-bool hasTransferRow(QTreeWidget *table, const QString &name, const QString &direction, const QString &status)
+bool hasTransferRow(QTreeWidget *table, const QString &name, const QString &direction, const QString &status,
+    const QString &remotePath = {})
 {
     if (table == nullptr)
     {
@@ -1029,7 +1030,8 @@ bool hasTransferRow(QTreeWidget *table, const QString &name, const QString &dire
         if (item != nullptr
             && item->text(0) == name
             && item->text(1) == status
-            && item->text(5) == arrow)
+            && item->text(5) == arrow
+            && (remotePath.isEmpty() || item->text(6) == remotePath))
         {
             return true;
         }
@@ -1039,13 +1041,14 @@ bool hasTransferRow(QTreeWidget *table, const QString &name, const QString &dire
     return false;
 }
 
-bool waitForTransferRow(QTreeWidget *table, const QString &name, const QString &direction, const QString &status)
+bool waitForTransferRow(QTreeWidget *table, const QString &name, const QString &direction, const QString &status,
+    const QString &remotePath = {})
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (std::chrono::steady_clock::now() < deadline)
     {
         QApplication::processEvents();
-        if (hasTransferRow(table, name, direction, status))
+        if (hasTransferRow(table, name, direction, status, remotePath))
         {
             return true;
         }
@@ -1505,20 +1508,48 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         QUrl::fromLocalFile(uploadA),
         QUrl::fromLocalFile(uploadB),
         QUrl::fromLocalFile(uploadDirectory)});
-    const QPoint remoteBlankPosition(8, std::max(8, remoteTable->viewport()->height() - 8));
+    const int folderRow = findTableRowByName(remoteTable, "upload");
+    QTableWidgetItem *folderItem = folderRow < 0 ? nullptr : remoteTable->item(folderRow, 0);
+    if (folderItem == nullptr || !folderItem->data(Qt::UserRole + 1).toBool())
+    {
+        return false;
+    }
+    remoteTable->scrollToItem(folderItem);
+    QList<int> columnWidths;
+    for (int column = 0; column < remoteTable->columnCount(); ++column)
+    {
+        columnWidths.append(remoteTable->columnWidth(column));
+        remoteTable->setColumnWidth(column, 32);
+    }
+    const QPoint remoteBlankPosition(
+        remoteTable->viewport()->width() - 4,
+        remoteTable->rowViewportPosition(folderRow) + remoteTable->rowHeight(folderRow) / 2);
+    const bool isBlankBesideFolder = remoteTable->viewport()->rect().contains(remoteBlankPosition)
+        && remoteTable->rowAt(remoteBlankPosition.y()) == folderRow
+        && remoteTable->columnAt(remoteBlankPosition.x()) < 0;
     QDragEnterEvent uploadDragEnter(remoteBlankPosition, Qt::CopyAction, &uploadMimeData, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(remoteTable->viewport(), &uploadDragEnter);
     QDropEvent uploadDrop(QPointF(remoteBlankPosition), Qt::CopyAction, &uploadMimeData, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(remoteTable->viewport(), &uploadDrop);
-    if (!uploadDragEnter.isAccepted()
+    if (isBlankBesideFolder)
+    {
+        QApplication::sendEvent(remoteTable->viewport(), &uploadDragEnter);
+        QApplication::sendEvent(remoteTable->viewport(), &uploadDrop);
+    }
+    for (int column = 0; column < columnWidths.size(); ++column)
+    {
+        remoteTable->setColumnWidth(column, columnWidths.at(column));
+    }
+    if (!isBlankBesideFolder || !uploadDragEnter.isAccepted()
         || !uploadDrop.isAccepted()
         || !QFileInfo::exists(uploadA)
         || !QFileInfo::exists(uploadB)
         || !QFileInfo(uploadDirectory).isDir()
         || !QFileInfo::exists(uploadNestedFile)
-        || !waitForTransferRow(transferTable, "explorer-upload-a.txt", "上传", "已完成")
-        || !waitForTransferRow(transferTable, "explorer-upload-b.txt", "上传", "已完成")
-        || !waitForTransferRow(transferTable, "explorer-upload-folder", "上传", "已完成"))
+        || !waitForTransferRow(transferTable, "explorer-upload-a.txt", "上传", "已完成",
+            joinRemotePathForCheck(remotePath, "explorer-upload-a.txt"))
+        || !waitForTransferRow(transferTable, "explorer-upload-b.txt", "上传", "已完成",
+            joinRemotePathForCheck(remotePath, "explorer-upload-b.txt"))
+        || !waitForTransferRow(transferTable, "explorer-upload-folder", "上传", "已完成",
+            joinRemotePathForCheck(remotePath, "explorer-upload-folder")))
     {
         QTextStream(stderr) << "External multi-item drag did not upload all local files" << Qt::endl;
         return false;

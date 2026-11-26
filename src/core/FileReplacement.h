@@ -38,6 +38,18 @@ RemoteOperationResult uploadFileReplacing(
     TransferProgressCallback progress = {});
 
 /**
+ * @brief 移动普通远程文件并覆盖既有文件，保留目标文件的权限。
+ * @param remoteFileSystem 已连接的远程文件系统。
+ * @param sourcePath 要移动的远程文件路径。
+ * @param targetPath 要覆盖的远程文件路径。
+ * @return 移动、回滚和备份清理结果，包含无法清理或恢复的路径。
+ */
+RemoteOperationResult moveFileReplacing(
+    RemoteFileSystem &remoteFileSystem,
+    const std::string &sourcePath,
+    const std::string &targetPath);
+
+/**
  * @brief 将本地目录完整上传到远程同级临时目录，成功后整体替换既有远程目录。
  * @param remoteFileSystem 已连接的远程文件系统。
  * @param localDirectoryPath 本地源目录。

@@ -33,27 +33,19 @@ class SshTerminalManager final : public QObject
     Q_OBJECT
 
 public:
-    explicit SshTerminalManager(
-        SshTerminalRuntimePaths paths,
-        QObject *parent = nullptr);
+    explicit SshTerminalManager(SshTerminalRuntimePaths paths, QObject *parent = nullptr);
     ~SshTerminalManager() override;
 
     QString openSession(const SiteProfile &profile);
     bool sendInput(const QString &terminalId, const QByteArray &bytes);
-    bool sendKey(
-        const QString &terminalId,
-        const TerminalKeyEvent &event);
+    bool sendKey(const QString &terminalId, const TerminalKeyEvent &event);
     bool sendText(const QString &terminalId, const QByteArray &utf8);
     bool sendPaste(const QString &terminalId, const QByteArray &utf8);
-    bool sendMouse(
-        const QString &terminalId,
-        const TerminalMouseEvent &event);
+    bool sendMouse(const QString &terminalId, const TerminalMouseEvent &event);
     bool scrollLines(const QString &terminalId, int lines);
     bool select(const QString &terminalId, const TerminalSelectionEvent &event);
     bool selectionText(const QString &terminalId, QString &text);
-    bool resize(
-        const QString &terminalId,
-        const TerminalGeometry &geometry);
+    bool resize(const QString &terminalId, const TerminalGeometry &geometry);
     bool resize(
         const QString &terminalId,
         std::uint16_t columns,
@@ -86,8 +78,7 @@ private:
     void runReader(Session *session);
     void finishReader(
         const QString &terminalId,
-        const QString &readerError,
-        bool sawStopped);
+        const QString &readerError);
     void scheduleSnapshot(Session *session);
     void publishSnapshot(const QString &terminalId);
     bool sendEncoded(Session *session, std::vector<std::uint8_t> bytes);

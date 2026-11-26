@@ -190,7 +190,8 @@ QString promptConflictRename(
     const QString &title,
     const QString &targetPath,
     const QString &originalName,
-    bool isDirectory)
+    bool isDirectory,
+    bool *overwrite)
 {
     QDialog dialog(parent);
     dialog.setObjectName("conflictRenameDialog");
@@ -220,7 +221,9 @@ QString promptConflictRename(
     headingLabel->setFont(headingFont);
     summaryTextLayout->addWidget(headingLabel);
 
-    auto *descriptionLabel = new QLabel("请输入新名称后继续，现有项目不会被覆盖或合并。", &dialog);
+    auto *descriptionLabel = new QLabel(overwrite == nullptr
+            ? "请输入新名称后继续，现有项目不会被覆盖或合并。"
+            : "请输入新名称后继续，或选择覆盖已有文件。", &dialog);
     descriptionLabel->setWordWrap(true);
     summaryTextLayout->addWidget(descriptionLabel);
     summaryLayout->addLayout(summaryTextLayout, 1);
@@ -255,6 +258,16 @@ QString promptConflictRename(
 
     auto *buttons = new QDialogButtonBox(&dialog);
     auto *confirmButton = buttons->addButton("重命名后继续", QDialogButtonBox::AcceptRole);
+    constexpr int overwriteResult = QDialog::Accepted + 1;
+    if (overwrite != nullptr)
+    {
+        auto *overwriteButton = buttons->addButton("覆盖", QDialogButtonBox::DestructiveRole);
+        overwriteButton->setObjectName("conflictOverwriteButton");
+        overwriteButton->setAutoDefault(false);
+        QObject::connect(overwriteButton, &QPushButton::clicked, &dialog, [&dialog]() {
+            dialog.done(overwriteResult);
+        });
+    }
     buttons->addButton("取消", QDialogButtonBox::RejectRole);
     confirmButton->setMinimumWidth(128);
     confirmButton->setDefault(true);
@@ -264,7 +277,12 @@ QString promptConflictRename(
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     nameEdit->setFocus();
-    return dialog.exec() == QDialog::Accepted ? nameEdit->text().trimmed() : QString();
+    const int result = dialog.exec();
+    if (overwrite != nullptr)
+    {
+        *overwrite = result == overwriteResult;
+    }
+    return result == QDialog::Accepted ? nameEdit->text().trimmed() : QString();
 }
 
 QString formatFileSize(qint64 size)
