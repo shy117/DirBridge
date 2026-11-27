@@ -33,38 +33,48 @@ using namespace window_shared;
 
 namespace
 {
-QString conflictRenameCandidate(const QString &originalName, bool isDirectory, int index)
-{
-    const QFileInfo info(originalName);
-    const QString suffix = isDirectory ? QString() : info.completeSuffix();
-    QString baseName = isDirectory || suffix.isEmpty()
-        ? originalName
-        : originalName.left(originalName.size() - suffix.size() - 1);
-    if (baseName.isEmpty())
-    {
-        baseName = originalName;
-    }
-
-    const QString marker = QString(" (%1)").arg(index);
-    return suffix.isEmpty()
-        ? baseName + marker
-        : baseName + marker + "." + suffix;
-}
-
-QString availableConflictName(
+QString suggestConflictName(
     const QString &originalName,
     bool isDirectory,
     const std::function<bool(const QString &)> &targetNameExists)
 {
+    const QString suffix = isDirectory ? QString() : QFileInfo(originalName).completeSuffix();
+    const qsizetype suffixLength = suffix.isEmpty() ? 0 : suffix.size() + 1;
+    const bool hasExtension = suffixLength > 0 && suffixLength < originalName.size();
+    const QString baseName = hasExtension ? originalName.left(originalName.size() - suffixLength) : originalName;
+    const QString extension = hasExtension ? originalName.right(suffixLength) : QString();
     for (int index = 1; index < 10000; ++index)
     {
-        const QString candidate = conflictRenameCandidate(originalName, isDirectory, index);
+        const QString candidate = baseName + QString(" (%1)").arg(index) + extension;
         if (!targetNameExists(candidate))
         {
             return candidate;
         }
     }
-    return {};
+    // Let the dialog show the occupied name and accept a manual name.
+    return baseName + " (1)" + extension;
+}
+
+RemoteOperationResult checkUnusedRemoteTarget(RemoteFileSystem &fileSystem, const QString &path)
+{
+    const int slash = path.lastIndexOf('/');
+    const QString directory = slash > 0 ? path.left(slash) : QString("/");
+    const std::string name = remoteBaseName(path).toStdString();
+    try
+    {
+        for (const FileItem &item : fileSystem.listDirectory(directory.toStdString()))
+        {
+            if (item.name == name)
+            {
+                return {false, QString("目标名称已被占用：%1").arg(path).toStdString()};
+            }
+        }
+        return {true, {}};
+    }
+    catch (const std::exception &error)
+    {
+        return {false, error.what()};
+    }
 }
 
 TransferConflictDialog::ItemDetails localConflictDetails(const QFileInfo &info)
@@ -435,9 +445,22 @@ void MainWindow::processTransferQueue()
             }
             else
             {
-                result = jobSnapshot.replaceExisting
-                    ? file_replacement::uploadFileReplacing(*fileSystem, jobSnapshot.localPath, jobSnapshot.remotePath, progress)
-                    : fileSystem->uploadFile(jobSnapshot.localPath, jobSnapshot.remotePath, progress);
+                if (jobSnapshot.replaceExisting)
+                {
+                    result = file_replacement::uploadFileReplacing(*fileSystem, jobSnapshot.localPath, jobSnapshot.remotePath, progress);
+                }
+                else if (jobSnapshot.parentId.empty())
+                {
+                    result = checkUnusedRemoteTarget(*fileSystem, QString::fromStdString(jobSnapshot.remotePath));
+                    if (result.success)
+                    {
+                        result = fileSystem->uploadFile(jobSnapshot.localPath, jobSnapshot.remotePath, progress);
+                    }
+                }
+                else
+                {
+                    result = fileSystem->uploadFile(jobSnapshot.localPath, jobSnapshot.remotePath, progress);
+                }
             }
         }
         else
@@ -1224,53 +1247,11 @@ bool MainWindow::remotePathExists(RemoteSession &session, const QString &remoteP
     return false;
 }
 
-/**
- * @brief 创建单文件上传任务，并启动传输队列。
- * @param session 目标远程会话。
- * @param localPath 本地文件路径。
- */
-void MainWindow::uploadLocalFile(RemoteSession &session, const QString &localPath, const QString &targetDirectory)
-{
-    if (!session.connected)
-    {
-        showWarningMessage("上传失败", "请先连接远程会话。");
-        return;
-    }
-
-    const QFileInfo localInfo(localPath);
-    if (!localInfo.isFile())
-    {
-        showWarningMessage("上传失败", "当前只支持上传单个文件。");
-        return;
-    }
-
-    TransferJob job;
-    job.id = makeTransferJobId("upload");
-    job.name = localInfo.fileName().toStdString();
-    job.direction = TransferDirection::Upload;
-    job.status = TransferStatus::Preparing;
-    job.localPath = localPath.toStdString();
-    const QString destinationDirectory = targetDirectory.isEmpty() ? session.currentPath : targetDirectory;
-    job.remotePath = joinRemotePath(destinationDirectory, localInfo.fileName()).toStdString();
-    job.sessionId = session.id.toStdString();
-    job.sessionName = session.displayName.toStdString();
-    job.totalBytes = localInfo.size();
-    job.transferredBytes = 0;
-    job.startedAtMs = currentEpochMillis();
-    enqueueTransferJob(job);
-    startSingleFileUploadPreparation(session, QString::fromStdString(job.id));
-}
-
-/**
- * @brief 在当前远程会话中上传单个本地文件。
- * @param localPath 本地文件路径。
- */
 void MainWindow::uploadLocalFile(const QString &localPath)
 {
-    RemoteSession *session = currentRemoteSession();
-    if (session != nullptr)
+    if (RemoteSession *session = currentRemoteSession())
     {
-        uploadLocalFile(*session, localPath);
+        uploadLocalPath(*session, localPath);
     }
     else
     {
@@ -1278,54 +1259,109 @@ void MainWindow::uploadLocalFile(const QString &localPath)
     }
 }
 
-/**
- * @brief 异步检查单文件上传目标是否已存在。
- * @param session 目标远程会话。
- * @param jobId 已创建的上传任务 id。
- */
-void MainWindow::startSingleFileUploadPreparation(RemoteSession &session, const QString &jobId)
+void MainWindow::uploadLocalPath(RemoteSession &session, const QString &localPath, const QString &targetDirectory)
 {
-    TransferJob *job = m_transferQueue.find(jobId.toStdString());
-    if (job == nullptr || !session.connected || session.fileSystem == nullptr)
+    uploadLocalPaths(session, {localPath}, targetDirectory);
+}
+
+void MainWindow::uploadLocalPaths(RemoteSession &session, const QStringList &localPaths, const QString &targetDirectory)
+{
+    if (!session.connected || session.fileSystem == nullptr)
+    {
+        showWarningMessage("上传失败", "请先连接远程会话。");
+        return;
+    }
+    enqueueRemoteDropBatch({
+        session.id,
+        session.fileSystem,
+        normalizedRemotePath(targetDirectory.isEmpty() ? session.currentPath : targetDirectory),
+        localPaths,
+        false
+    });
+}
+
+void MainWindow::enqueueRemoteDropBatch(RemoteDropBatch batch)
+{
+    if (m_closePending || batch.sourcePaths.isEmpty())
     {
         return;
     }
+    batch.sourcePaths.removeDuplicates();
+    m_remoteDropBatches.push_back(std::move(batch));
+    processNextRemoteDropBatch();
+}
 
-    const std::shared_ptr<RemoteFileSystem> fileSystem = session.fileSystem;
-    const QString remotePath = QString::fromStdString(job->remotePath);
-    QPointer<MainWindow> window(this);
-    QThread *thread = QThread::create([window, fileSystem, jobId, remotePath]() {
-        bool exists = false;
-        FileItem existingItem;
-        QString errorMessage;
-        QString parent = remoteBaseName(remotePath).isEmpty()
-            ? QString("/")
-            : remotePath.left(remotePath.lastIndexOf('/')).isEmpty() ? QString("/") : remotePath.left(remotePath.lastIndexOf('/'));
-        const QString name = remoteBaseName(remotePath);
+void MainWindow::processNextRemoteDropBatch()
+{
+    if (m_closePending || m_remoteDropBatchActive || m_transferConflictDialogActive || m_remoteDropBatches.empty())
+    {
+        return;
+    }
+    m_remoteDropBatchActive = true;
+    RemoteDropBatch batch = std::move(m_remoteDropBatches.front());
+    m_remoteDropBatches.pop_front();
+
+    const auto inspect = [batch](
+                             std::map<QString, FileItem> &targets,
+                             std::map<QString, FileItem> &sources,
+                             QString &error) {
+        if (batch.fileSystem == nullptr)
+        {
+            error = "请先连接远程会话。";
+            return;
+        }
         try
         {
-            const std::vector<FileItem> siblings = fileSystem->listDirectory(parent.toStdString());
-            for (const FileItem &candidate : siblings)
+            for (const FileItem &item : batch.fileSystem->listDirectory(batch.targetDirectory.toStdString()))
             {
-                if (QString::fromStdString(candidate.name) == name)
+                targets.emplace(QString::fromStdString(item.name), item);
+            }
+            if (batch.move)
+            {
+                std::set<QString> inspected;
+                for (const QString &sourcePath : batch.sourcePaths)
                 {
-                    exists = true;
-                    existingItem = candidate;
-                    break;
+                    const QString parent = sourcePath.left(sourcePath.lastIndexOf('/'));
+                    const QString directory = parent.isEmpty() ? QString("/") : parent;
+                    if (!inspected.insert(directory).second)
+                    {
+                        continue;
+                    }
+                    for (const FileItem &item : batch.fileSystem->listDirectory(directory.toStdString()))
+                    {
+                        sources.emplace(joinRemotePath(directory, QString::fromStdString(item.name)), item);
+                    }
                 }
             }
         }
-        catch (const std::exception &error)
+        catch (const std::exception &exception)
         {
-            errorMessage = QString::fromUtf8(error.what());
+            error = QString::fromUtf8(exception.what());
         }
+    };
 
+    if (batch.move)
+    {
+        std::map<QString, FileItem> targets;
+        std::map<QString, FileItem> sources;
+        QString error;
+        inspect(targets, sources, error);
+        finishRemoteDropBatch(batch, targets, sources, error);
+        return;
+    }
+
+    QPointer<MainWindow> window(this);
+    QThread *thread = QThread::create([window, batch, inspect]() {
+        std::map<QString, FileItem> targets;
+        std::map<QString, FileItem> sources;
+        QString error;
+        inspect(targets, sources, error);
         if (window != nullptr)
         {
-            QMetaObject::invokeMethod(window.data(), [window, jobId, exists, existingItem, errorMessage]() {
+            QMetaObject::invokeMethod(window.data(), [window, batch, targets = std::move(targets), error]() {
                 if (window != nullptr)
                 {
-                    window->finishSingleFileUploadPreparation(jobId, exists, existingItem, errorMessage);
+                    window->finishRemoteDropBatch(batch, targets, {}, error);
                 }
             }, Qt::QueuedConnection);
         }
@@ -1338,241 +1374,344 @@ void MainWindow::startSingleFileUploadPreparation(RemoteSession &session, const 
     thread->start();
 }
 
-/**
- * @brief 根据单文件上传预检查结果决定是否排队执行。
- * @param jobId 上传任务 id。
- * @param exists 远程目标是否已存在。
- * @param existingItem 已存在的远程条目。
- * @param errorMessage 预检查失败时的错误信息。
- */
-void MainWindow::finishSingleFileUploadPreparation(const QString &jobId, bool exists, const FileItem &existingItem, const QString &errorMessage)
+void MainWindow::execTransferConflictDialog(TransferConflictDialog &dialog)
 {
-    TransferJob *job = m_transferQueue.find(jobId.toStdString());
-    if (job == nullptr || job->status == TransferStatus::Canceled || job->status == TransferStatus::Canceling)
+    m_transferConflictDialogActive = true;
+    dialog.exec();
+    m_transferConflictDialogActive = false;
+
+    if (m_preparedRemoteDrop)
     {
-        refreshTransferTable();
-        return;
+        auto finish = std::move(m_preparedRemoteDrop);
+        m_preparedRemoteDrop = {};
+        QTimer::singleShot(0, this, std::move(finish));
     }
-    if (!errorMessage.trimmed().isEmpty())
+    else if (!m_remoteDropBatches.empty())
     {
-        job->status = TransferStatus::Failed;
-        job->errorMessage = errorMessage.toStdString();
-        appendLog("ERROR", QString("上传目标检查失败：%1").arg(errorMessage));
-        refreshTransferTable();
-        showWarningMessage("上传失败", userFacingRemoteError(errorMessage));
-        return;
-    }
-
-    appendLog(
-        "INFO",
-        QString("上传准备完成：%1（%2 ms）")
-            .arg(QString::fromStdString(job->name))
-            .arg(std::max<std::int64_t>(0, currentEpochMillis() - job->startedAtMs)));
-
-    auto queuePreparedJob = [this, job]() {
-        job->status = TransferStatus::Pending;
-        job->errorMessage.clear();
-        refreshTransferTable();
-        processTransferQueue();
-    };
-
-    if (!exists)
-    {
-        queuePreparedJob();
-        return;
-    }
-
-    RemoteSession *session = remoteSessionById(job->sessionId);
-    if (session == nullptr || !session->connected || session->fileSystem == nullptr)
-    {
-        job->status = TransferStatus::Failed;
-        job->errorMessage = "remote session is not available";
-        refreshTransferTable();
-        return;
-    }
-
-    const QFileInfo localInfo(QString::fromStdString(job->localPath));
-    const QString remotePath = QString::fromStdString(job->remotePath);
-    const int slashIndex = remotePath.lastIndexOf('/');
-    const QString remoteParent = slashIndex <= 0 ? QString("/") : remotePath.left(slashIndex);
-    const auto targetNameExists = [&](const QString &candidateName) {
-        return remotePathExists(*session, joinRemotePath(remoteParent, candidateName));
-    };
-
-    TransferConflictDialog::Options options;
-    options.direction = TransferConflictDialog::Direction::Upload;
-    options.source = localConflictDetails(localInfo);
-    options.target = remoteConflictDetails(existingItem, remotePath);
-    options.allowOverwrite = existingItem.type == FileItemType::File;
-    options.allowApplyToAll = false;
-    options.suggestedName = availableConflictName(localInfo.fileName(), false, targetNameExists);
-
-    while (true)
-    {
-        TransferConflictDialog::Decision decision;
-        if (m_dialogsSuppressedForTesting)
-        {
-            decision.action = TransferConflictDialog::Action::Rename;
-            decision.newName = options.suggestedName;
-        }
-        else
-        {
-            TransferConflictDialog dialog(options, this);
-            dialog.exec();
-            decision = dialog.decision();
-        }
-
-        if (decision.action == TransferConflictDialog::Action::Cancel)
-        {
-            m_transferQueue.cancel(job->id, "用户取消上传");
-            refreshTransferTable();
-            return;
-        }
-        if (decision.action == TransferConflictDialog::Action::Skip)
-        {
-            m_transferQueue.cancel(job->id, "已跳过：上传目标已存在");
-            refreshTransferTable();
-            return;
-        }
-        if (decision.action == TransferConflictDialog::Action::Overwrite)
-        {
-            job->replaceExisting = true;
-            queuePreparedJob();
-            return;
-        }
-
-        const QString newName = decision.newName.trimmed();
-        if (!panel_shared::isValidRemoteName(newName))
-        {
-            panel_shared::showInvalidRemoteNameWarning(this);
-            options.suggestedName = newName;
-            continue;
-        }
-        if (targetNameExists(newName))
-        {
-            panel_shared::showFileOperationWarning(this, "上传目标重名", QString("目标项目仍然存在：%1").arg(newName));
-            options.suggestedName = newName;
-            continue;
-        }
-        job->replaceExisting = false;
-        job->remotePath = joinRemotePath(remoteParent, newName).toStdString();
-        queuePreparedJob();
-        return;
+        QTimer::singleShot(0, this, &MainWindow::processNextRemoteDropBatch);
     }
 }
 
-/**
- * @brief 上传本地文件或目录，目录会先创建父任务再异步收集子任务。
- * @param session 目标远程会话。
- * @param localPath 本地文件或目录路径。
- */
-void MainWindow::uploadLocalPath(RemoteSession &session, const QString &localPath, const QString &targetDirectory)
+void MainWindow::finishRemoteDropBatch(
+    const RemoteDropBatch &batch,
+    const std::map<QString, FileItem> &targets,
+    const std::map<QString, FileItem> &sources,
+    const QString &error)
 {
-    const QFileInfo localInfo(localPath);
-    if (localInfo.isFile())
+    if (m_transferConflictDialogActive)
     {
-        uploadLocalFile(session, localPath, targetDirectory);
-        return;
-    }
-
-    if (!localInfo.isDir())
-    {
-        showWarningMessage("上传失败", QString("本地项目不可用：%1").arg(localPath));
-        return;
-    }
-
-    const QString destinationDirectory = targetDirectory.isEmpty() ? session.currentPath : targetDirectory;
-    QString remoteDirectoryPath = joinRemotePath(destinationDirectory, localInfo.fileName());
-    bool replaceDirectory = false;
-    FileItem existingRemoteItem;
-    if (remotePathExists(session, remoteDirectoryPath, &existingRemoteItem))
-    {
-        const auto targetNameExists = [&](const QString &candidateName) {
-            return remotePathExists(session, joinRemotePath(destinationDirectory, candidateName));
+        m_preparedRemoteDrop = [this, batch, targets, sources, error]() {
+            finishRemoteDropBatch(batch, targets, sources, error);
         };
-        TransferConflictDialog::Options options;
-        options.direction = TransferConflictDialog::Direction::Upload;
-        options.source = localConflictDetails(localInfo);
-        options.target = remoteConflictDetails(existingRemoteItem, remoteDirectoryPath);
-        options.allowOverwrite = existingRemoteItem.type == FileItemType::Directory;
-        options.allowApplyToAll = false;
-        options.suggestedName = availableConflictName(localInfo.fileName(), true, targetNameExists);
+        return;
+    }
 
-        while (true)
+    const auto getSession = [this, &batch]() -> RemoteSession * {
+        RemoteSession *session = remoteSessionById(batch.sessionId.toStdString());
+        if (m_closePending || session == nullptr || !session->connected || session->fileSystem != batch.fileSystem)
         {
-            TransferConflictDialog::Decision decision;
-            if (m_dialogsSuppressedForTesting)
+            return nullptr;
+        }
+        return session;
+    };
+    const QString errorTitle = batch.move ? "远程移动失败" : "上传失败";
+    const auto resolve = [&]() {
+        if (m_closePending)
+        {
+            return;
+        }
+        if (!error.isEmpty())
+        {
+            showWarningMessage(errorTitle, userFacingRemoteError(error));
+            return;
+        }
+        if (getSession() == nullptr)
+        {
+            return;
+        }
+
+        struct Item
+        {
+            TransferConflictDialog::ItemDetails source;
+            bool isRegularFile = false;
+        };
+        std::vector<Item> items;
+        QStringList errors;
+        for (const QString &path : batch.sourcePaths)
+        {
+            if (batch.move)
             {
-                decision.action = TransferConflictDialog::Action::Rename;
-                decision.newName = options.suggestedName;
+                if (path == joinRemotePath(batch.targetDirectory, remoteBaseName(path)))
+                {
+                    continue;
+                }
+                if (isSameOrDescendantRemotePath(path, batch.targetDirectory))
+                {
+                    errors.append(QString("不能把远程项目移动到自身或子目录：%1").arg(path));
+                    continue;
+                }
+                const auto source = sources.find(path);
+                if (source == sources.end())
+                {
+                    errors.append(QString("远程项目不可用：%1").arg(path));
+                    continue;
+                }
+                auto details = remoteConflictDetails(source->second, path);
+                details.path = path;
+                items.push_back({std::move(details), source->second.type == FileItemType::File});
             }
             else
             {
-                TransferConflictDialog dialog(options, this);
-                dialog.exec();
-                decision = dialog.decision();
+                const QFileInfo source(path);
+                if (!source.isFile() && !source.isDir())
+                {
+                    errors.append(QString("本地项目不可用：%1").arg(path));
+                    continue;
+                }
+                items.push_back({localConflictDetails(source), source.isFile()});
             }
-
-            if (decision.action == TransferConflictDialog::Action::Cancel)
-            {
-                appendLog("INFO", QString("用户取消目录上传：%1").arg(localPath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Skip)
-            {
-                appendLog("INFO", QString("已跳过目录上传，目标存在：%1").arg(remoteDirectoryPath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Overwrite)
-            {
-                replaceDirectory = true;
-                break;
-            }
-
-            const QString newName = decision.newName.trimmed();
-            if (!panel_shared::isValidRemoteName(newName))
-            {
-                panel_shared::showInvalidRemoteNameWarning(this);
-                options.suggestedName = newName;
-                continue;
-            }
-            if (targetNameExists(newName))
-            {
-                panel_shared::showFileOperationWarning(this, "上传目标重名", QString("目标项目仍然存在：%1").arg(newName));
-                options.suggestedName = newName;
-                continue;
-            }
-            remoteDirectoryPath = joinRemotePath(session.currentPath, newName);
-            break;
         }
-    }
-    if (replaceDirectory)
+
+        using Action = TransferConflictDialog::Action;
+        struct PlannedItem
+        {
+            const Item *item;
+            QString targetPath;
+            bool replace;
+        };
+        std::vector<PlannedItem> plan;
+        std::map<QString, TransferConflictDialog::ItemDetails> reservedTargets;
+        std::multiset<QString> remainingNames;
+        for (const Item &item : items)
+        {
+            remainingNames.insert(item.source.name);
+        }
+
+        const auto reserveTransferTargets = [&]() {
+            for (const TransferJob &job : m_transferQueue.jobs())
+            {
+                if (job.direction != TransferDirection::Upload || job.sessionId != batch.sessionId.toStdString()
+                    || (job.status != TransferStatus::Preparing && job.status != TransferStatus::Pending
+                        && job.status != TransferStatus::Running && job.status != TransferStatus::Canceling))
+                {
+                    continue;
+                }
+                const QString path = QString::fromStdString(job.remotePath);
+                const QString name = remoteBaseName(path);
+                if (path != joinRemotePath(batch.targetDirectory, name))
+                {
+                    continue;
+                }
+                TransferConflictDialog::ItemDetails details;
+                details.name = name;
+                details.path = path;
+                details.kind = job.kind == TransferJobKind::Directory || job.kind == TransferJobKind::DirectoryReplacement
+                    ? TransferConflictDialog::ItemKind::Directory : TransferConflictDialog::ItemKind::File;
+                details.size = job.totalBytes;
+                reservedTargets.emplace(name, std::move(details));
+            }
+        };
+        reserveTransferTargets();
+
+        Action batchAction = Action::Cancel;
+        std::optional<TransferConflictDialog::ItemKind> batchOverwriteKind;
+        for (const Item &item : items)
+        {
+            const auto &source = item.source;
+            const bool directory = source.kind == TransferConflictDialog::ItemKind::Directory;
+            const QString &originalName = source.name;
+            remainingNames.erase(remainingNames.find(originalName));
+            QString targetName = originalName;
+            const auto existing = targets.find(originalName);
+            const auto reserved = reservedTargets.find(originalName);
+            bool replace = false;
+            if (existing != targets.end() || reserved != reservedTargets.end())
+            {
+                const bool allowOverwrite = reserved == reservedTargets.end() && existing != targets.end()
+                    && (item.isRegularFile ? existing->second.type == FileItemType::File
+                                           : directory && !batch.move && existing->second.type == FileItemType::Directory);
+                TransferConflictDialog::Options options;
+                options.direction = batch.move ? TransferConflictDialog::Direction::Move : TransferConflictDialog::Direction::Upload;
+                options.source = source;
+                options.target = existing != targets.end()
+                    ? remoteConflictDetails(existing->second, joinRemotePath(batch.targetDirectory, originalName))
+                    : reserved->second;
+                options.allowOverwrite = allowOverwrite;
+                options.allowApplyToAll = std::any_of(remainingNames.begin(), remainingNames.end(), [&](const QString &name) {
+                    return targets.count(name) != 0 || reservedTargets.count(name) != 0 || remainingNames.count(name) > 1;
+                });
+                const auto targetNameExists = [&](const QString &name) {
+                    return targets.count(name) != 0 || reservedTargets.count(name) != 0 || remainingNames.count(name) != 0;
+                };
+                options.suggestedName = suggestConflictName(originalName, directory, targetNameExists);
+                options.validateRename = [&](const QString &name) -> QString {
+                    if (!panel_shared::isValidRemoteName(name))
+                    {
+                        return "请输入有效的文件或文件夹名称。";
+                    }
+                    if (targetNameExists(name))
+                    {
+                        return QString("目标名称已被占用：%1").arg(name);
+                    }
+                    return {};
+                };
+                options.renameHint = options.validateRename(options.suggestedName);
+                options.allowAutomaticRename = options.renameHint.isEmpty();
+                options.startWithRename = batchAction == Action::Rename;
+
+                TransferConflictDialog::Decision decision;
+                if (batchAction == Action::Skip
+                    || (batchAction == Action::Overwrite && allowOverwrite && batchOverwriteKind == source.kind))
+                {
+                    decision.action = batchAction;
+                }
+                else if (batchAction == Action::Rename && options.allowAutomaticRename)
+                {
+                    decision.action = Action::Rename;
+                    decision.newName = options.suggestedName;
+                }
+                else if (m_dialogsSuppressedForTesting)
+                {
+                    decision.action = options.allowAutomaticRename ? Action::Rename : Action::Skip;
+                    decision.newName = options.suggestedName;
+                }
+                else
+                {
+                    TransferConflictDialog dialog(options, this);
+                    execTransferConflictDialog(dialog);
+                    decision = dialog.decision();
+                }
+
+                if (decision.action == Action::Cancel || getSession() == nullptr)
+                {
+                    appendLog("INFO", batch.move ? "已取消本批远程移动。" : "已取消本批上传。");
+                    return;
+                }
+                if (decision.applyToAll)
+                {
+                    batchAction = decision.action;
+                    if (batchAction == Action::Overwrite)
+                    {
+                        batchOverwriteKind = source.kind;
+                    }
+                }
+                if (decision.action == Action::Skip)
+                {
+                    appendLog("INFO", QString("已跳过同名项目：%1").arg(source.path));
+                    continue;
+                }
+                replace = decision.action == Action::Overwrite;
+                if (decision.action == Action::Rename)
+                {
+                    targetName = decision.newName;
+                }
+            }
+
+            const QString targetPath = joinRemotePath(batch.targetDirectory, targetName);
+            auto reservedDetails = source;
+            reservedDetails.name = targetName;
+            reservedDetails.path = targetPath;
+            reservedTargets.emplace(targetName, std::move(reservedDetails));
+            plan.push_back({&item, targetPath, replace});
+        }
+
+        RemoteSession *session = getSession();
+        if (session == nullptr)
+        {
+            return;
+        }
+        bool refreshRemote = false;
+        for (const PlannedItem &entry : plan)
+        {
+            const auto &source = entry.item->source;
+            if (!batch.move)
+            {
+                const QFileInfo localInfo(source.path);
+                if (source.kind == TransferConflictDialog::ItemKind::Directory ? !localInfo.isDir() : !localInfo.isFile())
+                {
+                    errors.append(QString("本地项目不可用：%1").arg(source.path));
+                    continue;
+                }
+                queuePreparedUpload(*session, localInfo, entry.targetPath, entry.replace);
+                continue;
+            }
+            if (entry.replace && hasRunningTransferForSession(batch.sessionId))
+            {
+                errors.append(QString("远程会话正在传输，无法移动覆盖：%1").arg(entry.targetPath));
+                continue;
+            }
+            RemoteOperationResult result;
+            if (entry.replace)
+            {
+                result = file_replacement::moveFileReplacing(
+                    *batch.fileSystem, source.path.toStdString(), entry.targetPath.toStdString());
+            }
+            else
+            {
+                result = checkUnusedRemoteTarget(*batch.fileSystem, entry.targetPath);
+                if (result.success)
+                {
+                    result = batch.fileSystem->rename(source.path.toStdString(), entry.targetPath.toStdString());
+                }
+            }
+            refreshRemote = refreshRemote || result.success || entry.replace;
+            if (result.success)
+            {
+                appendLog("INFO", QString("远程项目已移动：%1 -> %2").arg(source.path, entry.targetPath));
+            }
+            else
+            {
+                errors.append(QString("%1：%2").arg(source.name, QString::fromStdString(result.message)));
+            }
+        }
+        if (refreshRemote)
+        {
+            loadRemotePath(*session, session->currentPath, false);
+        }
+        if (!batch.move)
+        {
+            processTransferQueue();
+        }
+        if (!errors.isEmpty())
+        {
+            const QString detail = errors.join('\n');
+            appendLog("ERROR", detail);
+            showWarningMessage(errorTitle, detail);
+        }
+    };
+    resolve();
+    m_remoteDropBatchActive = false;
+    if (!m_remoteDropBatches.empty())
     {
-        TransferJob job;
-        job.id = makeTransferJobId("upload-dir-replace");
-        job.name = localInfo.fileName().toStdString();
-        job.kind = TransferJobKind::DirectoryReplacement;
-        job.direction = TransferDirection::Upload;
-        job.status = TransferStatus::Pending;
-        job.localPath = localPath.toStdString();
-        job.remotePath = remoteDirectoryPath.toStdString();
-        job.sessionId = session.id.toStdString();
-        job.sessionName = session.displayName.toStdString();
-        job.totalBytes = 0;
-        job.transferredBytes = 0;
-        job.startedAtMs = currentEpochMillis();
-        job.replaceExisting = true;
-        enqueueTransferJob(job);
-        processTransferQueue();
+        QTimer::singleShot(0, this, &MainWindow::processNextRemoteDropBatch);
+    }
+}
+
+void MainWindow::queuePreparedUpload(RemoteSession &session, const QFileInfo &source, const QString &targetPath, bool replace)
+{
+    const QString localPath = source.absoluteFilePath();
+    if (source.isDir() && !replace)
+    {
+        const QString parentJobId = enqueueDirectoryTransferParent(
+            TransferDirection::Upload, source.fileName(), localPath, targetPath, session);
+        startLocalDirectoryUploadPreparation(session, localPath, targetPath, parentJobId);
         return;
     }
-    const QString parentJobId = enqueueDirectoryTransferParent(
-        TransferDirection::Upload,
-        localInfo.fileName(),
-        localPath,
-        remoteDirectoryPath,
-        session);
-    startLocalDirectoryUploadPreparation(session, localPath, remoteDirectoryPath, parentJobId);
+
+    TransferJob job;
+    job.id = makeTransferJobId(source.isDir() ? "upload-dir-replace" : "upload");
+    job.name = source.fileName().toStdString();
+    job.kind = source.isDir() ? TransferJobKind::DirectoryReplacement : TransferJobKind::File;
+    job.direction = TransferDirection::Upload;
+    job.status = TransferStatus::Pending;
+    job.localPath = localPath.toStdString();
+    job.remotePath = targetPath.toStdString();
+    job.sessionId = session.id.toStdString();
+    job.sessionName = session.displayName.toStdString();
+    job.totalBytes = source.isDir() ? 0 : source.size();
+    job.startedAtMs = currentEpochMillis();
+    job.replaceExisting = replace;
+    enqueueTransferJob(job);
 }
 
 /**
@@ -1639,11 +1778,24 @@ void MainWindow::startLocalDirectoryUploadPreparation(RemoteSession &session, co
         };
 
         const QFileInfo rootInfo(localDirectoryPath);
+        RemoteOperationResult rootResult;
         if (!rootInfo.isDir())
         {
-            errorMessage = QString("本地目录不存在：%1").arg(localDirectoryPath);
+            rootResult = {false, QString("本地目录不存在：%1").arg(localDirectoryPath).toStdString()};
         }
-        else if (ensureDirectory(remoteDirectoryPath, &errorMessage))
+        else
+        {
+            rootResult = checkUnusedRemoteTarget(*fileSystem, remoteDirectoryPath);
+            if (rootResult.success)
+            {
+                rootResult = fileSystem->createDirectory(remoteDirectoryPath.toStdString());
+            }
+        }
+        if (!rootResult.success)
+        {
+            errorMessage = QString::fromStdString(rootResult.message);
+        }
+        else
         {
             QDirIterator iterator(
                 localDirectoryPath,
@@ -1756,54 +1908,48 @@ void MainWindow::downloadRemoteFile(RemoteSession &session, const QString &remot
         options.target = localConflictDetails(targetInfo);
         options.allowOverwrite = targetInfo.isFile() && !targetInfo.isSymLink();
         options.allowApplyToAll = false;
-        options.suggestedName = availableConflictName(remoteInfo.fileName(), false, targetNameExists);
+        options.suggestedName = suggestConflictName(remoteInfo.fileName(), false, targetNameExists);
 
-        while (true)
+        options.validateRename = [&](const QString &name) -> QString {
+            if (!panel_shared::isValidRemoteName(name))
+            {
+                return "请输入有效的文件或文件夹名称。";
+            }
+            if (targetNameExists(name))
+            {
+                return QString("目标名称已被占用：%1").arg(name);
+            }
+            return {};
+        };
+        options.renameHint = options.validateRename(options.suggestedName);
+
+        TransferConflictDialog::Decision decision;
+        if (m_dialogsSuppressedForTesting)
         {
-            TransferConflictDialog::Decision decision;
-            if (m_dialogsSuppressedForTesting)
-            {
-                decision.action = TransferConflictDialog::Action::Rename;
-                decision.newName = options.suggestedName;
-            }
-            else
-            {
-                TransferConflictDialog dialog(options, this);
-                dialog.exec();
-                decision = dialog.decision();
-            }
-
-            if (decision.action == TransferConflictDialog::Action::Cancel)
-            {
-                appendLog("INFO", QString("用户取消下载：%1").arg(remotePath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Skip)
-            {
-                appendLog("INFO", QString("已跳过下载，目标存在：%1").arg(localPath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Overwrite)
-            {
-                replaceExisting = true;
-                break;
-            }
-
-            const QString newName = decision.newName.trimmed();
-            if (!panel_shared::isValidRemoteName(newName))
-            {
-                panel_shared::showInvalidRemoteNameWarning(this);
-                options.suggestedName = newName;
-                continue;
-            }
-            if (targetNameExists(newName))
-            {
-                panel_shared::showFileOperationWarning(this, "下载目标重名", QString("目标项目仍然存在：%1").arg(newName));
-                options.suggestedName = newName;
-                continue;
-            }
-            localPath = QDir(destinationDirectory).filePath(newName);
-            break;
+            decision.action = options.renameHint.isEmpty()
+                ? TransferConflictDialog::Action::Rename : TransferConflictDialog::Action::Skip;
+            decision.newName = options.suggestedName;
+        }
+        else
+        {
+            TransferConflictDialog dialog(options, this);
+            execTransferConflictDialog(dialog);
+            decision = dialog.decision();
+        }
+        if (decision.action == TransferConflictDialog::Action::Cancel)
+        {
+            appendLog("INFO", QString("用户取消下载：%1").arg(remotePath));
+            return;
+        }
+        if (decision.action == TransferConflictDialog::Action::Skip)
+        {
+            appendLog("INFO", QString("已跳过下载，目标存在：%1").arg(localPath));
+            return;
+        }
+        replaceExisting = decision.action == TransferConflictDialog::Action::Overwrite;
+        if (decision.action == TransferConflictDialog::Action::Rename)
+        {
+            localPath = QDir(destinationDirectory).filePath(decision.newName);
         }
     }
 
@@ -1877,54 +2023,48 @@ void MainWindow::downloadRemotePath(RemoteSession &session, const QString &remot
         options.target = localConflictDetails(targetInfo);
         options.allowOverwrite = targetInfo.isDir() && !targetInfo.isSymLink();
         options.allowApplyToAll = false;
-        options.suggestedName = availableConflictName(remoteBaseName(remotePath), true, targetNameExists);
+        options.suggestedName = suggestConflictName(remoteBaseName(remotePath), true, targetNameExists);
 
-        while (true)
+        options.validateRename = [&](const QString &name) -> QString {
+            if (!panel_shared::isValidRemoteName(name))
+            {
+                return "请输入有效的文件或文件夹名称。";
+            }
+            if (targetNameExists(name))
+            {
+                return QString("目标名称已被占用：%1").arg(name);
+            }
+            return {};
+        };
+        options.renameHint = options.validateRename(options.suggestedName);
+
+        TransferConflictDialog::Decision decision;
+        if (m_dialogsSuppressedForTesting)
         {
-            TransferConflictDialog::Decision decision;
-            if (m_dialogsSuppressedForTesting)
-            {
-                decision.action = TransferConflictDialog::Action::Rename;
-                decision.newName = options.suggestedName;
-            }
-            else
-            {
-                TransferConflictDialog dialog(options, this);
-                dialog.exec();
-                decision = dialog.decision();
-            }
-
-            if (decision.action == TransferConflictDialog::Action::Cancel)
-            {
-                appendLog("INFO", QString("用户取消目录下载：%1").arg(remotePath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Skip)
-            {
-                appendLog("INFO", QString("已跳过目录下载，目标存在：%1").arg(localPath));
-                return;
-            }
-            if (decision.action == TransferConflictDialog::Action::Overwrite)
-            {
-                replaceExisting = true;
-                break;
-            }
-
-            const QString newName = decision.newName.trimmed();
-            if (!panel_shared::isValidRemoteName(newName))
-            {
-                panel_shared::showInvalidRemoteNameWarning(this);
-                options.suggestedName = newName;
-                continue;
-            }
-            if (targetNameExists(newName))
-            {
-                panel_shared::showFileOperationWarning(this, "下载目标重名", QString("目标项目仍然存在：%1").arg(newName));
-                options.suggestedName = newName;
-                continue;
-            }
-            localPath = QDir(destinationDirectory).filePath(newName);
-            break;
+            decision.action = options.renameHint.isEmpty()
+                ? TransferConflictDialog::Action::Rename : TransferConflictDialog::Action::Skip;
+            decision.newName = options.suggestedName;
+        }
+        else
+        {
+            TransferConflictDialog dialog(options, this);
+            execTransferConflictDialog(dialog);
+            decision = dialog.decision();
+        }
+        if (decision.action == TransferConflictDialog::Action::Cancel)
+        {
+            appendLog("INFO", QString("用户取消目录下载：%1").arg(remotePath));
+            return;
+        }
+        if (decision.action == TransferConflictDialog::Action::Skip)
+        {
+            appendLog("INFO", QString("已跳过目录下载，目标存在：%1").arg(localPath));
+            return;
+        }
+        replaceExisting = decision.action == TransferConflictDialog::Action::Overwrite;
+        if (decision.action == TransferConflictDialog::Action::Rename)
+        {
+            localPath = QDir(destinationDirectory).filePath(decision.newName);
         }
     }
     if (replaceExisting)

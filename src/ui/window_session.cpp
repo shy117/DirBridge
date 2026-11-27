@@ -1159,19 +1159,18 @@ MainWindow::RemoteSession *MainWindow::createRemoteSession(const SiteProfile &pr
         {
             return;
         }
+        QStringList paths;
         for (const QUrl &url : mimeData->urls())
         {
             if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile()))
             {
-                uploadLocalPath(*sessionPtr, QFileInfo(url.toLocalFile()).absoluteFilePath(), targetDirectory);
+                paths.append(QFileInfo(url.toLocalFile()).absoluteFilePath());
             }
         }
+        uploadLocalPaths(*sessionPtr, paths, targetDirectory);
     });
     sessionPtr->panel->setLocalFilesDroppedOnRemoteHandler([this, sessionPtr](const QStringList &localPaths, const QString &targetDirectory) {
-        for (const QString &localPath : localPaths)
-        {
-            uploadLocalPath(*sessionPtr, localPath, targetDirectory);
-        }
+        uploadLocalPaths(*sessionPtr, localPaths, targetDirectory);
     });
     sessionPtr->panel->setRemoteFilesDroppedOnRemoteHandler([this, sessionPtr](const QList<RemoteTransferItem> &remoteItems, const QString &targetDirectory) {
         for (const RemoteTransferItem &item : remoteItems)

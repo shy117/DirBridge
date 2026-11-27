@@ -5,8 +5,11 @@
 #include <QDialog>
 #include <QString>
 
+#include <functional>
+
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QPushButton;
 
@@ -16,7 +19,8 @@ public:
     enum class Direction
     {
         Upload,
-        Download
+        Download,
+        Move
     };
 
     enum class ItemKind
@@ -48,8 +52,12 @@ public:
         ItemDetails source;
         ItemDetails target;
         bool allowOverwrite = true;
-        bool allowApplyToAll = true;
+        bool allowApplyToAll = false;
+        bool allowAutomaticRename = true;
+        bool startWithRename = false;
         QString suggestedName;
+        QString renameHint;
+        std::function<QString(const QString &)> validateRename;
     };
 
     struct Decision
@@ -73,8 +81,10 @@ private:
     QComboBox *m_actionCombo = nullptr;
     QCheckBox *m_applyToAllCheckBox = nullptr;
     QLineEdit *m_nameEdit = nullptr;
+    QLabel *m_renameHint = nullptr;
     QPushButton *m_confirmButton = nullptr;
     QString m_renameName;
+    QString m_readOnlyNameStyle;
 };
 
 #endif // DIRBRIDGE_UI_TRANSFER_CONFLICT_DIALOG_H

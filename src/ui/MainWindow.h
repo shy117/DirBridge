@@ -4,10 +4,12 @@
 #include <QMainWindow>
 #include <QList>
 #include <QPoint>
+#include <QStringList>
 
 #include <memory>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -40,6 +42,7 @@ class ExternalEditManager;
 class FilePanel;
 struct RemoteTransferItem;
 class TerminalWidget;
+class TransferConflictDialog;
 namespace dirbridge::terminal {
 class SshTerminalManager;
 }
@@ -304,13 +307,6 @@ private:
     void renameRemotePath(RemoteSession &session, const QString &sourcePath, const QString &targetPath);
     void setRemotePermissions(RemoteSession &session, const QString &path, int mode, bool recursive);
     void moveRemotePaths(RemoteSession &session, const QList<RemoteTransferItem> &sourceItems, const QString &targetDirectory);
-    QString promptConflictRename(
-        const QString &title,
-        const QString &targetPath,
-        const QString &originalName,
-        bool isDirectory,
-        const std::function<bool(const QString &)> &targetNameExists,
-        bool *overwrite = nullptr) const;
     void setRemoteConnectionState(RemoteSession &session, bool connected, const QString &message);
     void updateFileSplitterLayout();
     void setAllFileTreesVisible(bool visible);
@@ -358,11 +354,26 @@ private:
     void retrySelectedTransferJob();
     void clearFinishedTransferJobs();
     void showAboutDialog();
-    void uploadLocalFile(RemoteSession &session, const QString &localPath, const QString &targetDirectory = {});
     void uploadLocalFile(const QString &localPath);
-    void startSingleFileUploadPreparation(RemoteSession &session, const QString &jobId);
-    void finishSingleFileUploadPreparation(const QString &jobId, bool exists, const FileItem &existingItem, const QString &errorMessage);
     void uploadLocalPath(RemoteSession &session, const QString &localPath, const QString &targetDirectory = {});
+    void uploadLocalPaths(RemoteSession &session, const QStringList &localPaths, const QString &targetDirectory = {});
+    struct RemoteDropBatch
+    {
+        QString sessionId;
+        std::shared_ptr<RemoteFileSystem> fileSystem;
+        QString targetDirectory;
+        QStringList sourcePaths;
+        bool move = false;
+    };
+    void enqueueRemoteDropBatch(RemoteDropBatch batch);
+    void processNextRemoteDropBatch();
+    void execTransferConflictDialog(TransferConflictDialog &dialog);
+    void finishRemoteDropBatch(
+        const RemoteDropBatch &batch,
+        const std::map<QString, FileItem> &targets,
+        const std::map<QString, FileItem> &sources,
+        const QString &error);
+    void queuePreparedUpload(RemoteSession &session, const QFileInfo &source, const QString &targetPath, bool replace);
     void startLocalDirectoryUploadPreparation(RemoteSession &session, const QString &localDirectoryPath, const QString &remoteDirectoryPath, const QString &parentJobId);
     bool remotePathExists(RemoteSession &session, const QString &remotePath, FileItem *item = nullptr);
     void downloadRemoteFile(RemoteSession &session, const QString &remotePath, const QString &targetDirectory = {});
@@ -401,6 +412,10 @@ private:
     bool m_dialogsSuppressedForTesting = false;
     std::vector<std::unique_ptr<RemoteSession>> m_remoteSessions;
     TransferQueue m_transferQueue;
+    std::deque<RemoteDropBatch> m_remoteDropBatches;
+    std::function<void()> m_preparedRemoteDrop;
+    bool m_remoteDropBatchActive = false;
+    bool m_transferConflictDialogActive = false;
     int m_activeBackgroundTaskCount = 0;
     bool m_closePending = false;
     bool m_closeReady = false;

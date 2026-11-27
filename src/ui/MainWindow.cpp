@@ -578,24 +578,6 @@ using namespace window_shared;
 
 namespace
 {
-QString conflictRenameCandidate(const QString &originalName, bool isDirectory, int index)
-{
-    const QFileInfo info(originalName);
-    const QString suffix = isDirectory ? QString() : info.completeSuffix();
-    QString baseName = isDirectory || suffix.isEmpty()
-        ? originalName
-        : originalName.left(originalName.size() - suffix.size() - 1);
-    if (baseName.isEmpty())
-    {
-        baseName = originalName;
-    }
-
-    const QString marker = QString(" (%1)").arg(index);
-    return suffix.isEmpty()
-        ? baseName + marker
-        : baseName + marker + "." + suffix;
-}
-
 QString externalEditStateLabel(ExternalEditState state)
 {
     switch (state)
@@ -700,6 +682,12 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_transferConflictDialogActive)
+    {
+        event->ignore();
+        return;
+    }
+
     if (m_closeReady)
     {
         event->accept();
@@ -920,56 +908,6 @@ void MainWindow::setDialogsSuppressedForTesting(bool suppressed)
     if (m_localPanel != nullptr)
     {
         m_localPanel->setDialogsSuppressedForTesting(suppressed);
-    }
-}
-
-QString MainWindow::promptConflictRename(
-    const QString &title,
-    const QString &targetPath,
-    const QString &originalName,
-    bool isDirectory,
-    const std::function<bool(const QString &)> &targetNameExists,
-    bool *overwrite) const
-{
-    if (overwrite != nullptr)
-    {
-        *overwrite = false;
-    }
-    if (m_dialogsSuppressedForTesting)
-    {
-        for (int index = 1; index < 10000; ++index)
-        {
-            const QString candidate = conflictRenameCandidate(originalName, isDirectory, index);
-            if (!targetNameExists(candidate))
-            {
-                return candidate;
-            }
-        }
-        return {};
-    }
-
-    while (true)
-    {
-        const QString newName = panel_shared::promptConflictRename(
-            const_cast<MainWindow *>(this), title, targetPath, originalName, isDirectory, overwrite);
-        if (newName.isEmpty())
-        {
-            return {};
-        }
-        if (!panel_shared::isValidRemoteName(newName))
-        {
-            panel_shared::showInvalidRemoteNameWarning(const_cast<MainWindow *>(this));
-            continue;
-        }
-        if (targetNameExists(newName))
-        {
-            panel_shared::showFileOperationWarning(
-                const_cast<MainWindow *>(this),
-                title,
-                QString("目标项目仍然存在：%1").arg(newName));
-            continue;
-        }
-        return newName;
     }
 }
 

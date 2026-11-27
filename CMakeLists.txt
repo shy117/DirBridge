@@ -243,6 +243,7 @@ add_executable(DirBridge
     src/ui/ExternalEditManager.h
     src/ui/TransferConflictDialog.cpp
     src/ui/TransferConflictDialog.h
+    src/ui/TransferConflictDialog.ui
     src/ui/window_layout.cpp
     src/ui/window_remote.cpp
     src/ui/window_session.cpp
@@ -305,6 +306,7 @@ if(BUILD_TESTING)
         src/app/TransferConflictDialogPreview.cpp
         src/ui/TransferConflictDialog.cpp
         src/ui/TransferConflictDialog.h
+        src/ui/TransferConflictDialog.ui
         src/ui/panel_shared.cpp
         src/ui/panel_shared.h
         ${DIRBRIDGE_RESOURCE_FILES}
