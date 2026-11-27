@@ -150,12 +150,15 @@ QIcon fluentIcon(const QString &name)
     return QIcon(QString(":/icons/fluent/%1_24_regular.svg").arg(name));
 }
 
-QString fileItemTypeText(FileItemType type)
+QString fileItemTypeText(const FileItem &item)
 {
-    switch (type)
+    switch (item.type)
     {
     case FileItemType::File:
-        return "文件";
+    {
+        const QString suffix = QFileInfo(QString::fromStdString(item.name)).suffix();
+        return suffix.isEmpty() ? QStringLiteral("文件") : suffix;
+    }
     case FileItemType::Directory:
         return "文件夹";
     case FileItemType::Symlink:
@@ -406,7 +409,7 @@ int compareRemoteItemColumn(const FileItem &left, const FileItem &right, int col
         }
         return left.size < right.size ? -1 : 1;
     case 2:
-        return compareText(fileItemTypeText(left.type), fileItemTypeText(right.type));
+        return compareText(fileItemTypeText(left), fileItemTypeText(right));
     case 3:
         return compareText(QString::fromStdString(left.modifiedTime), QString::fromStdString(right.modifiedTime));
     case 0:

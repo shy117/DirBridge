@@ -32,11 +32,11 @@ QList<RemoteTransferItem> decodeRemoteTransferItems(const QByteArray &payload);
 QIcon fluentIcon(const QString &name);
 
 /**
- * @brief 将远程文件项目类型转换为用户可见中文文本。
- * @param type 文件项目类型。
- * @return 类型中文文本。
+ * @brief 返回远程项目在类型列中的显示文本。
+ * @param item 远程文件项目。
+ * @return 普通文件的后缀或项目类型名称。
  */
-QString fileItemTypeText(FileItemType type);
+QString fileItemTypeText(const FileItem &item);
 
 /**
  * @brief 显示支持复制文本的信息对话框。

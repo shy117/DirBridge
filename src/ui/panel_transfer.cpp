@@ -1188,7 +1188,7 @@ void FilePanel::populateRemoteItems(const QString &path, const std::vector<FileI
 
         m_table->setItem(row, 0, nameItem);
         m_table->setItem(row, 1, createItem(isDirectory ? "" : formatFileSize(entry.size)));
-        m_table->setItem(row, 2, createItem(fileItemTypeText(entry.type)));
+        m_table->setItem(row, 2, createItem(fileItemTypeText(entry)));
         m_table->setItem(row, 3, createItem(formattedModifiedTime(QString::fromStdString(entry.modifiedTime))));
         m_table->setItem(row, 4, createItem(QString::fromStdString(entry.permissions)));
     }
