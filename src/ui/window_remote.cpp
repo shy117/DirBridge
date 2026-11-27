@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "protocol/CurlRemoteFileSystem.h"
+#include "core/FakeRemoteFileSystem.h"
 #include "ui/FilePanel.h"
 #include "ui/window_shared.h"
 
@@ -177,9 +178,19 @@ void MainWindow::showRemoteProfile(const SiteProfile &profile, const QString &in
 
     appendLog("INFO", QString("连接远程站点：%1").arg(siteDisplayName(sessionProfile)));
 
-    std::unique_ptr<RemoteFileSystem> fileSystem = m_testingRemoteFileSystem != nullptr
-        ? std::move(m_testingRemoteFileSystem)
-        : std::make_unique<CurlRemoteFileSystem>();
+    std::unique_ptr<RemoteFileSystem> fileSystem;
+    if (m_testingRemoteFileSystem != nullptr)
+    {
+        fileSystem = std::move(m_testingRemoteFileSystem);
+    }
+    else if (!m_previewDirectory.isEmpty())
+    {
+        fileSystem = std::make_unique<FakeRemoteFileSystem>();
+    }
+    else
+    {
+        fileSystem = std::make_unique<CurlRemoteFileSystem>();
+    }
 
     RemoteSession *session = createRemoteSession(sessionProfile, std::move(fileSystem));
     if (session == nullptr)
@@ -394,9 +405,18 @@ void MainWindow::reconnectRemoteSession(RemoteSession &session)
         session.fileSystem->disconnect();
     }
 
-    session.fileSystem = m_testingRemoteFileSystem != nullptr
-        ? std::shared_ptr<RemoteFileSystem>(std::move(m_testingRemoteFileSystem))
-        : std::make_shared<CurlRemoteFileSystem>();
+    if (m_testingRemoteFileSystem != nullptr)
+    {
+        session.fileSystem = std::move(m_testingRemoteFileSystem);
+    }
+    else if (!m_previewDirectory.isEmpty())
+    {
+        session.fileSystem = std::make_shared<FakeRemoteFileSystem>();
+    }
+    else
+    {
+        session.fileSystem = std::make_shared<CurlRemoteFileSystem>();
+    }
     session.currentPath.clear();
     session.connected = false;
     appendLog("INFO", QString("正在重连远程会话：%1").arg(session.displayName));

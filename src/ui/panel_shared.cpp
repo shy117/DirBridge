@@ -1,5 +1,6 @@
 #include "ui/panel_shared.h"
 #include "ui/FilePanel.h"
+#include "ui/UiAppearance.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -168,7 +169,7 @@ QList<RemoteTransferItem> decodeRemoteTransferItems(const QByteArray &payload)
 
 QIcon fluentIcon(const QString &name)
 {
-    return QIcon(QString(":/icons/fluent/%1_24_regular.svg").arg(name));
+    return ui_appearance::fluentIcon(name);
 }
 
 QString fileItemTypeText(const FileItem &item)

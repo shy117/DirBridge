@@ -177,6 +177,11 @@ void MainWindow::setupSshTerminalManager()
 
 void MainWindow::openSshTerminal(const SiteProfile &profile)
 {
+    if (!m_previewDirectory.isEmpty())
+    {
+        m_bottomTabs->setCurrentWidget(m_terminalHost);
+        return;
+    }
     if (profile.protocol != RemoteProtocol::Sftp
         || m_sshTerminalManager == nullptr
         || m_terminalTabs == nullptr

@@ -261,6 +261,7 @@ add_executable(DirBridge
     tests/ui/UiSmokeTests.h
     src/ui/MainWindow.cpp
     src/ui/MainWindow.h
+    src/ui/UiAppearance.h
     src/ui/TerminalWidget.cpp
     src/ui/TerminalWidget.h
     src/ui/FileChangeMonitor.cpp

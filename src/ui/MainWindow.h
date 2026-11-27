@@ -55,8 +55,10 @@ public:
      * @brief 构建主应用窗口并初始化界面状态。
      * @param dependencyCheck 启动依赖检查结果，用于展示环境状态。
      * @param parent 可选的 Qt 父部件。
+     * @param previewDirectory 非空时使用此隔离目录和模拟站点进行界面预览。
      */
-    explicit MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *parent = nullptr);
+    explicit MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *parent = nullptr,
+                        const QString &previewDirectory = {});
     ~MainWindow() override;
 
     /**
@@ -218,6 +220,8 @@ private:
     void loadSettings();
     void saveSettings();
     void setupMenuBar();
+    /** @brief 为样式预览填入模拟站点、传输任务和日志，所有文件使用预览目录。 */
+    void setupUiPreview();
     void setupToolBar();
     void setupQuickConnectBar();
     void setupCentralWorkspace(const DependencyCheckResult &dependencyCheck);
@@ -416,6 +420,8 @@ private:
     void fillQuickConnectFromSite(const SiteProfile &profile);
 
 private:
+    const QString m_previewDirectory;
+    QString m_styleSheetResource;
     SiteCatalog m_siteCatalog;
     SettingsStore m_settingsStore;
     UserSettings m_settings;

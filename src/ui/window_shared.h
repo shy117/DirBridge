@@ -10,6 +10,7 @@
 
 #include "config/SiteProfile.h"
 #include "core/TransferJob.h"
+#include "ui/UiAppearance.h"
 
 class QComboBox;
 class QWidget;
@@ -56,7 +57,7 @@ inline QString siteDisplayName(const SiteProfile &profile)
  */
 inline QIcon fluentIcon(const QString &name)
 {
-    return QIcon(QString(":/icons/fluent/%1_24_regular.svg").arg(name));
+    return ui_appearance::fluentIcon(name);
 }
 QString userFacingRemoteError(const QString &detail);
 std::string makeSiteId(const SiteProfile &profile);

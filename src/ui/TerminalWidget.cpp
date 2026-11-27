@@ -1,4 +1,5 @@
 #include "ui/TerminalWidget.h"
+#include "ui/UiAppearance.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -33,6 +34,20 @@ using dirbridge::terminal::TerminalSelectionAction;
 using dirbridge::terminal::TerminalSelectionEvent;
 
 namespace {
+
+/**
+ * @brief 读取控件内的鼠标位置，保留 Qt 5 和 Qt 6 的浮点坐标。
+ * @param event 鼠标事件。
+ * @return 相对于接收控件的位置。
+ */
+QPointF localMousePosition(const QMouseEvent &event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return event.position();
+#else
+    return event.localPos();
+#endif
+}
 
 QColor color(const TerminalColor &value, const QColor &fallback)
 {
@@ -209,14 +224,19 @@ void TerminalWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
-    const QColor fallbackBackground(30, 30, 30);
-    const QColor fallbackForeground(224, 224, 224);
-    const QColor defaultBackground = m_snapshot
+    const auto appearance = ui_appearance::theme();
+    const bool light = appearance == ui_appearance::Theme::Light;
+    const bool useSnapshotDefaults = appearance == ui_appearance::Theme::System && m_snapshot;
+    const QColor fallbackBackground = light ? QColor("#ffffff") : QColor("#1e1e1e");
+    const QColor fallbackForeground = light ? QColor("#253449") : QColor("#e0e0e0");
+    const QColor defaultBackground = useSnapshotDefaults
         ? color(m_snapshot->defaultBackground, fallbackBackground)
         : fallbackBackground;
-    const QColor defaultForeground = m_snapshot
+    const QColor defaultForeground = useSnapshotDefaults
         ? color(m_snapshot->defaultForeground, fallbackForeground)
         : fallbackForeground;
+    const QColor selectionBackground = light ? QColor("#c9ddfb") : QColor("#4169aa");
+    const QColor selectionForeground = light ? defaultForeground : QColor(Qt::white);
     painter.fillRect(rect(), defaultBackground);
 
     if (m_snapshot)
@@ -243,8 +263,8 @@ void TerminalWidget::paintEvent(QPaintEvent *)
                 }
                 if (isSelected(column, row))
                 {
-                    background = QColor(65, 105, 170);
-                    foreground = Qt::white;
+                    background = selectionBackground;
+                    foreground = selectionForeground;
                 }
                 painter.fillRect(cellRect, background);
             }
@@ -280,7 +300,7 @@ void TerminalWidget::paintEvent(QPaintEvent *)
                     || (widthInCells == 2 && isSelected(column + 1, row));
                 if (selected)
                 {
-                    foreground = Qt::white;
+                    foreground = selectionForeground;
                 }
                 QFont cellFont = baseFont;
                 cellFont.setBold(cell.bold);
@@ -329,7 +349,7 @@ void TerminalWidget::paintEvent(QPaintEvent *)
                 m_margin + cursor.row * m_cellHeight,
                 cursorWidthInCells * m_cellWidth,
                 m_cellHeight);
-            QColor cursorColor = color(cursor.color, defaultForeground);
+            QColor cursorColor = light ? defaultForeground : color(cursor.color, defaultForeground);
             switch (cursor.style)
             {
             case TerminalCursorStyle::Bar:
@@ -369,9 +389,11 @@ void TerminalWidget::paintEvent(QPaintEvent *)
             QRect(0, 0, std::max(200, width() - 24), height()),
             Qt::TextWordWrap, m_status).adjusted(-8, -5, 8, 5);
         textRect.moveTopLeft(QPoint(10, 8));
-        painter.fillRect(textRect,
-            m_statusError ? QColor(120, 35, 35, 225) : QColor(45, 45, 45, 210));
-        painter.setPen(Qt::white);
+        const QColor statusBackground = light
+            ? QColor(m_statusError ? "#fce8e8" : "#e8f0ff")
+            : (m_statusError ? QColor(120, 35, 35, 225) : QColor(45, 45, 45, 210));
+        painter.fillRect(textRect, statusBackground);
+        painter.setPen(light ? QColor(m_statusError ? "#852727" : "#253449") : QColor(Qt::white));
         painter.drawText(textRect.adjusted(8, 5, -8, -5),
             Qt::TextWordWrap, m_status);
     }
@@ -501,7 +523,7 @@ void TerminalWidget::mousePressEvent(QMouseEvent *event)
             event->accept();
             return;
         }
-        m_selectionPosition = event->position();
+        m_selectionPosition = localMousePosition(*event);
         m_selectionStartPosition = m_selectionPosition;
         m_selecting = true;
         m_hasSelection = false;
@@ -523,7 +545,7 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent *event)
         }
         else
         {
-            m_selectionPosition = event->position();
+            m_selectionPosition = localMousePosition(*event);
             const auto start = cellAt(m_selectionStartPosition);
             const auto end = cellAt(m_selectionPosition);
             m_hasSelection = m_hasSelection || start.column != end.column || start.row != end.row;
@@ -552,7 +574,7 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent *event)
     }
     if (m_selecting && event->button() == Qt::LeftButton)
     {
-        m_selectionPosition = event->position();
+        m_selectionPosition = localMousePosition(*event);
         m_selecting = false;
         m_selectionScrollTimer.stop();
         sendSelection(TerminalSelectionAction::End);
@@ -852,8 +874,9 @@ TerminalMouseEvent TerminalWidget::mouseEvent(
     if (event->button() == Qt::LeftButton) result.button = TerminalMouseButton::Left;
     else if (event->button() == Qt::MiddleButton) result.button = TerminalMouseButton::Middle;
     else if (event->button() == Qt::RightButton) result.button = TerminalMouseButton::Right;
-    result.xPixels = static_cast<float>(event->position().x() - m_margin);
-    result.yPixels = static_cast<float>(event->position().y() - m_margin);
+    const QPointF position = localMousePosition(*event);
+    result.xPixels = static_cast<float>(position.x() - m_margin);
+    result.yPixels = static_cast<float>(position.y() - m_margin);
     result.shift = event->modifiers().testFlag(Qt::ShiftModifier);
     result.control = event->modifiers().testFlag(Qt::ControlModifier);
     result.alt = event->modifiers().testFlag(Qt::AltModifier);

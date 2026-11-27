@@ -6,12 +6,14 @@
 #include "ui/SiteProfileDialog.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QFile>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QKeySequence>
@@ -62,6 +64,44 @@ void MainWindow::setupMenuBar()
     m_fileTreeAction->setChecked(m_localPanel == nullptr || m_localPanel->isFileTreeVisible());
     connect(m_fileTreeAction, &QAction::toggled, this, [this](bool visible) {
         setAllFileTreesVisible(visible);
+    });
+
+    QMenu *styleMenu = viewMenu->addMenu("界面样式");
+    auto *styles = new QActionGroup(styleMenu);
+    styles->setExclusive(true);
+    const auto addStyle = [styleMenu, styles](const QString &label, const QString &id,
+                                             const QString &resource, ui_appearance::Theme theme) {
+        QAction *action = styleMenu->addAction(label);
+        action->setObjectName(id);
+        action->setCheckable(true);
+        action->setData(resource);
+        action->setProperty("dirbridgeTheme", static_cast<int>(theme));
+        styles->addAction(action);
+        return action;
+    };
+    addStyle("系统默认", "styleSystemAction", {}, ui_appearance::Theme::System)->setChecked(true);
+    addStyle("浅色", "styleLightAction", ":/styles/light.qss", ui_appearance::Theme::Light);
+    addStyle("深色", "styleDarkAction", ":/styles/dark.qss", ui_appearance::Theme::Dark);
+    connect(styles, &QActionGroup::triggered, this, [this, styles](QAction *action) {
+        const QString resource = action->data().toString();
+        QString sheet;
+        if (!resource.isEmpty())
+        {
+            QFile file(resource);
+            if (!file.open(QIODevice::ReadOnly))
+            {
+                for (QAction *choice : styles->actions())
+                {
+                    choice->setChecked(choice->data().toString() == m_styleSheetResource);
+                }
+                showWarningMessage("样式加载失败", QString("无法读取 %1。").arg(resource));
+                return;
+            }
+            sheet = QString::fromUtf8(file.readAll());
+        }
+        qApp->setProperty("dirbridgeTheme", action->property("dirbridgeTheme"));
+        qApp->setStyleSheet(sheet);
+        m_styleSheetResource = resource;
     });
 
     m_disconnectAction = new QAction(fluentIcon("dismiss_circle"), "断开", this);
@@ -230,7 +270,7 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
 
     auto *localTabs = new QTabWidget(m_fileSplitter);
     localTabs->setObjectName("localTabs");
-    m_localPanel = new FilePanel(FilePanel::Mode::Local, localTabs);
+    m_localPanel = new FilePanel(FilePanel::Mode::Local, localTabs, m_previewDirectory);
     m_localPanel->setFileTreeVisible(m_settings.localFileTreeVisible);
     m_localPanel->setFileTreeVisibilityRequestedHandler([this](bool visible) {
         setLocalFileTreeVisible(visible);
@@ -439,7 +479,7 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
     m_terminalMaximizeButton->setAutoRaise(true);
     m_terminalMaximizeButton->setFocusPolicy(Qt::NoFocus);
     m_terminalMaximizeButton->setIcon(
-        style()->standardIcon(QStyle::SP_TitleBarMaxButton));
+        ui_appearance::monochromeIcon(style()->standardIcon(QStyle::SP_TitleBarMaxButton)));
     m_bottomTabs->setCornerWidget(
         m_terminalMaximizeButton, Qt::TopRightCorner);
     connect(m_terminalMaximizeButton, &QToolButton::clicked, this, [this]() {
@@ -602,10 +642,10 @@ void MainWindow::updateTerminalWorkspaceControls()
 
     const bool terminalPageVisible = m_bottomTabs->currentWidget() == m_terminalHost;
     m_terminalMaximizeButton->setVisible(terminalPageVisible);
-    m_terminalMaximizeButton->setIcon(style()->standardIcon(
+    m_terminalMaximizeButton->setIcon(ui_appearance::monochromeIcon(style()->standardIcon(
         m_terminalWorkspaceMaximized
             ? QStyle::SP_TitleBarNormalButton
-            : QStyle::SP_TitleBarMaxButton));
+            : QStyle::SP_TitleBarMaxButton)));
     m_terminalMaximizeButton->setToolTip(
         m_terminalWorkspaceMaximized ? "还原终端区域" : "最大化终端区域");
     m_terminalMaximizeButton->setAccessibleName(

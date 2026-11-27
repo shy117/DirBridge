@@ -33,5 +33,14 @@
         <file alias="search_24_regular.svg">icons/fluent/search_24_regular.svg</file>
         <file alias="settings_24_regular.svg">icons/fluent/settings_24_regular.svg</file>
         <file alias="warning_24_regular.svg">icons/fluent/warning_24_regular.svg</file>
+        <file alias="close_dark.svg">icons/fluent/close_dark.svg</file>
+        <file alias="chevron_right_dark.svg">icons/fluent/chevron_right_dark.svg</file>
+        <file alias="chevron_down_dark.svg">icons/fluent/chevron_down_dark.svg</file>
+        <file alias="chevron_up_dark.svg">icons/fluent/chevron_up_dark.svg</file>
+        <file alias="restore_dark.svg">icons/fluent/restore_dark.svg</file>
+    </qresource>
+    <qresource prefix="/styles">
+        <file alias="light.qss">styles/light.qss</file>
+        <file alias="dark.qss">styles/dark.qss</file>
     </qresource>
 </RCC>

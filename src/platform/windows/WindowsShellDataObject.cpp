@@ -299,19 +299,19 @@ private:
             static_cast<IUnknown *>(static_cast<IDataObject *>(this)),
             &m_freeThreadedMarshaler);
 
-        m_descriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW));
+        m_descriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW));
         m_descriptorFormat.ptd = nullptr;
         m_descriptorFormat.dwAspect = DVASPECT_CONTENT;
         m_descriptorFormat.lindex = -1;
         m_descriptorFormat.tymed = TYMED_HGLOBAL;
 
-        m_contentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILECONTENTS));
+        m_contentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILECONTENTS));
         m_contentsFormat.ptd = nullptr;
         m_contentsFormat.dwAspect = DVASPECT_CONTENT;
         m_contentsFormat.lindex = 0;
         m_contentsFormat.tymed = TYMED_ISTREAM;
 
-        m_effectFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT));
+        m_effectFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT));
         m_effectFormat.ptd = nullptr;
         m_effectFormat.dwAspect = DVASPECT_CONTENT;
         m_effectFormat.lindex = -1;
@@ -488,13 +488,13 @@ public:
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override { return OLE_E_ADVISENOTSUPPORTED; }
 
-    HRESULT STDMETHODCALLTYPE SetAsyncMode(WINBOOL async) override
+    HRESULT STDMETHODCALLTYPE SetAsyncMode(BOOL async) override
     {
         m_asyncMode.store(async != FALSE);
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE GetAsyncMode(WINBOOL *async) override
+    HRESULT STDMETHODCALLTYPE GetAsyncMode(BOOL *async) override
     {
         if (async == nullptr)
         {
@@ -510,7 +510,7 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE InOperation(WINBOOL *running) override
+    HRESULT STDMETHODCALLTYPE InOperation(BOOL *running) override
     {
         if (running == nullptr)
         {

@@ -1571,7 +1571,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         && SUCCEEDED(OleGetClipboard(&folderShellClipboard))
         && folderShellClipboard != nullptr;
     FORMATETC folderDescriptorFormat{};
-    folderDescriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW));
+    folderDescriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW));
     folderDescriptorFormat.dwAspect = DVASPECT_CONTENT;
     folderDescriptorFormat.lindex = -1;
     folderDescriptorFormat.tymed = TYMED_HGLOBAL;
@@ -1601,7 +1601,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         folderShellDataValid = folderShellDataValid && nestedFileIndex >= 0;
     }
     FORMATETC folderContentsFormat{};
-    folderContentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILECONTENTS));
+    folderContentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILECONTENTS));
     folderContentsFormat.dwAspect = DVASPECT_CONTENT;
     folderContentsFormat.lindex = nestedFileIndex;
     folderContentsFormat.tymed = TYMED_ISTREAM;
@@ -1702,7 +1702,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         && SUCCEEDED(OleGetClipboard(&shellClipboard))
         && shellClipboard != nullptr;
     FORMATETC descriptorFormat{};
-    descriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW));
+    descriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW));
     descriptorFormat.dwAspect = DVASPECT_CONTENT;
     descriptorFormat.lindex = -1;
     descriptorFormat.tymed = TYMED_HGLOBAL;
@@ -1721,7 +1721,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         ReleaseStgMedium(&descriptorMedium);
     }
     FORMATETC contentsFormat{};
-    contentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILECONTENTS));
+    contentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILECONTENTS));
     contentsFormat.dwAspect = DVASPECT_CONTENT;
     contentsFormat.lindex = 0;
     contentsFormat.tymed = TYMED_ISTREAM;
@@ -1941,8 +1941,8 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         && SUCCEEDED(OleGetClipboard(&treeClipboard))
         && treeClipboard != nullptr;
     IDataObjectAsyncCapability *asyncCapability = nullptr;
-    WINBOOL asyncMode = FALSE;
-    WINBOOL asyncOperationRunning = FALSE;
+    BOOL asyncMode = FALSE;
+    BOOL asyncOperationRunning = FALSE;
     shellTreeValid = shellTreeValid
         && SUCCEEDED(treeClipboard->QueryInterface(
             IID_IDataObjectAsyncCapability,
@@ -1977,7 +1977,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         ReleaseStgMedium(&applicationMetadataMedium);
     }
     FORMATETC treeDescriptorFormat{};
-    treeDescriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW));
+    treeDescriptorFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILEDESCRIPTORW));
     treeDescriptorFormat.dwAspect = DVASPECT_CONTENT;
     treeDescriptorFormat.lindex = -1;
     treeDescriptorFormat.tymed = TYMED_HGLOBAL;
@@ -1998,7 +1998,7 @@ bool checkRemoteSingleItemDrops(MainWindow &window, const QString &remotePath)
         ReleaseStgMedium(&treeDescriptorMedium);
     }
     FORMATETC treeContentsFormat{};
-    treeContentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILECONTENTS));
+    treeContentsFormat.cfFormat = static_cast<CLIPFORMAT>(RegisterClipboardFormat(CFSTR_FILECONTENTS));
     treeContentsFormat.dwAspect = DVASPECT_CONTENT;
     treeContentsFormat.lindex = 1;
     treeContentsFormat.tymed = TYMED_ISTREAM;

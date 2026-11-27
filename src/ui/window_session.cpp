@@ -475,7 +475,6 @@ void MainWindow::installRemoteTabCloseButton(int index)
         "QPushButton#remoteTabCloseButton {"
         "border: none;"
         "border-radius: 8px;"
-        "color: #666666;"
         "font-size: 13px;"
         "font-weight: 600;"
         "padding: 0;"

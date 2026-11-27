@@ -7,6 +7,7 @@
 #include "logging/AppLogger.h"
 #include "protocol/CurlRemoteFileSystem.h"
 #include "core/TransferManager.h"
+#include "ui/TerminalWidget.h"
 #include "ui/ExternalEditManager.h"
 #include "ui/FilePanel.h"
 #include "ui/panel_shared.h"
@@ -452,11 +453,14 @@ QString externalEditStateLabel(ExternalEditState state)
 }
 }
 
-MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *parent)
+MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *parent, const QString &previewDirectory)
     : QMainWindow(parent)
-    , m_siteCatalog(dependencyCheck.siteConfigPath.empty()
-          ? SiteStore::defaultPath()
-          : std::filesystem::path(dependencyCheck.siteConfigPath))
+    , m_previewDirectory(previewDirectory)
+    , m_siteCatalog(!previewDirectory.isEmpty()
+          ? std::filesystem::u8path(QDir(previewDirectory).filePath("config/sites.json").toStdString())
+          : dependencyCheck.siteConfigPath.empty()
+              ? SiteStore::defaultPath()
+              : std::filesystem::path(dependencyCheck.siteConfigPath))
     , m_settingsStore(m_siteCatalog.path().parent_path() / "settings.json")
 {
     setWindowTitle("DirBridge");
@@ -478,7 +482,10 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
         removeRecentSession(id.toStdString());
     });
     setupCentralWorkspace(dependencyCheck);
-    setupSshTerminalManager();
+    if (m_previewDirectory.isEmpty())
+    {
+        setupSshTerminalManager();
+    }
     ExternalEditManager::Callbacks externalEditCallbacks;
     externalEditCallbacks.resolveFileSystem = [this](const QString &sessionId) {
         RemoteSession *session = remoteSessionById(sessionId.toStdString());
@@ -512,7 +519,8 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
             loadRemotePath(*session, session->currentPath, false);
         }
     };
-    const QString editorCacheRoot = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString editorCacheRoot = m_previewDirectory.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : m_previewDirectory;
     m_externalEditManager = std::make_unique<ExternalEditManager>(
         std::filesystem::path((editorCacheRoot.isEmpty() ? QDir::homePath() : editorCacheRoot).toStdWString()) / "editor-cache",
         std::move(externalEditCallbacks),
@@ -522,6 +530,12 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
     setupQuickConnectBar();
     populateSessionManager();
     updateRemoteConnectionActions();
+
+    if (!m_previewDirectory.isEmpty())
+    {
+        setupUiPreview();
+        return;
+    }
 
     appendLog("INFO", "DirBridge UI started");
     appendLog("INFO", QString("site config: %1").arg(QString::fromStdString(m_siteCatalog.path().string())));
@@ -537,6 +551,49 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
         && dependencyCheck.loggingReady
         && dependencyCheck.siteStoreReady;
     statusBar()->showMessage(startupReady ? "就绪" : "启动检查发现异常，请查看日志。");
+}
+
+void MainWindow::setupUiPreview()
+{
+    setWindowTitle("DirBridge - 界面样式预览");
+    SiteProfile site;
+    site.id = "style-preview";
+    site.name = "模拟站点";
+    site.group = "演示站点";
+    site.host = "preview.test";
+    site.username = "demo";
+    site.defaultRemotePath = "/home/testuser/remote_test";
+    m_siteCatalog.storeSite(site);
+    fillQuickConnectFromSite(site);
+    showRemoteProfile(site);
+
+    TransferJob job;
+    job.id = "preview-upload";
+    job.name = "设计说明.txt";
+    job.direction = TransferDirection::Upload;
+    job.status = TransferStatus::Completed;
+    job.localPath = QDir(m_previewDirectory).filePath("设计说明.txt").toStdString();
+    job.remotePath = site.defaultRemotePath + "/设计说明.txt";
+    job.sessionName = site.name;
+    job.totalBytes = 4096;
+    job.transferredBytes = job.totalBytes;
+    job.startedAtMs = currentEpochMillis() - 1500;
+    job.finishedAtMs = currentEpochMillis();
+    enqueueTransferJob(job);
+    appendLog("INFO", "界面样式预览已启动。");
+    appendLog("WARN", "当前使用模拟站点。");
+    appendLog("ERROR", "示例日志：任务已取消。");
+
+    auto *terminal = new TerminalWidget(m_terminalTabs);
+    terminal->setStatus("界面预览 · 模拟终端");
+    m_terminalTabs->addTab(terminal, "模拟终端");
+    connect(m_terminalTabs, &QTabWidget::tabCloseRequested, terminal, [this, terminal](int index) {
+        if (m_terminalTabs->widget(index) == terminal)
+        {
+            m_terminalTabs->removeTab(index);
+            terminal->deleteLater();
+        }
+    });
 }
 
 MainWindow::~MainWindow() = default;

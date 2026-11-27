@@ -1,4 +1,5 @@
 #include "ui/FilePanel.h"
+#include "ui/UiAppearance.h"
 #include "ui_FilePanel.h"
 
 #include <QHeaderView>
@@ -27,6 +28,10 @@ void FilePanel::setupUi()
     m_contentSplitter = ui.contentSplitter;
     m_table = ui.fileTable;
     m_stateLabel = ui.stateLabel;
+    for (QPushButton *button : {m_backButton, m_forwardButton, m_upButton, m_refreshButton})
+    {
+        button->setIcon(ui_appearance::monochromeIcon(button->icon()));
+    }
 
     const bool local = m_mode == Mode::Local;
     const QString prefix = local ? "local" : "remote";
