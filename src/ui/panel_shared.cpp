@@ -23,11 +23,32 @@
 #include <QSet>
 
 #include <algorithm>
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+#include <cmath>
+#include <limits>
+#endif
 
 namespace panel_shared
 {
 namespace
 {
+/**
+ * @brief 读取拖放数据中的文件大小。Qt 5 以浮点数存储 JSON 数值，转换前需检查整数范围。
+ * @param value 拖放数据中的大小字段。
+ * @return 文件大小，字段缺失或不表示整数时为 -1。
+ */
+qint64 remoteTransferSize(const QJsonValue &value)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return value.toInteger(-1);
+#else
+    const double size = value.toDouble(-1);
+    constexpr double lowerBound = static_cast<double>(std::numeric_limits<qint64>::min());
+    return size >= lowerBound && size < -lowerBound && std::trunc(size) == size
+        ? static_cast<qint64>(size) : -1;
+#endif
+}
+
 constexpr int maxRemoteTransferPayloadBytes = 1024 * 1024;
 constexpr int maxRemoteTransferItems = 4096;
 constexpr int maxRemoteTransferStringLength = 32768;
@@ -123,7 +144,7 @@ QList<RemoteTransferItem> decodeRemoteTransferItems(const QByteArray &payload)
         item.path = object.value("path").toString();
         item.sessionId = object.value("sessionId").toString(payloadSessionId);
         item.name = object.value("name").toString();
-        item.size = object.value("size").toInteger(-1);
+        item.size = remoteTransferSize(object.value("size"));
         item.isDirectory = object.value("isDirectory").toBool();
         const bool versionedPayload = document.isObject();
         if ((versionedPayload && item.sessionId != payloadSessionId)
@@ -267,7 +288,7 @@ QString promptConflictRename(
         auto *overwriteButton = buttons->addButton("覆盖", QDialogButtonBox::DestructiveRole);
         overwriteButton->setObjectName("conflictOverwriteButton");
         overwriteButton->setAutoDefault(false);
-        QObject::connect(overwriteButton, &QPushButton::clicked, &dialog, [&dialog]() {
+        QObject::connect(overwriteButton, &QPushButton::clicked, &dialog, [&dialog, overwriteResult]() {
             dialog.done(overwriteResult);
         });
     }
@@ -351,6 +372,17 @@ QString desktopPath()
 {
     const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     return desktop.isEmpty() ? QDir::homePath() : desktop;
+}
+
+QString localTabTitle(const QString &path)
+{
+    const QString cleanedPath = QDir::cleanPath(path);
+    const QFileInfo info(cleanedPath);
+    if (cleanedPath.isEmpty() || QDir(cleanedPath).isRoot() || info.fileName().isEmpty())
+    {
+        return QString("本地：%1").arg(QDir::toNativeSeparators(cleanedPath));
+    }
+    return QString("本地：%1").arg(info.fileName());
 }
 
 QIcon iconForFileItem(QWidget *widget, const QFileIconProvider &iconProvider, const QString &name, FileItemType type)

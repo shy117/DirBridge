@@ -12,7 +12,6 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
-#include <QDir>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QKeySequence>
@@ -36,22 +35,6 @@
 #include <QWidget>
 
 using namespace window_shared;
-
-namespace
-{
-QString localTabTitle(const QString &path)
-{
-    const QString cleanedPath = QDir::cleanPath(path);
-    const QString nativePath = QDir::toNativeSeparators(cleanedPath);
-    const QFileInfo info(cleanedPath);
-    if (cleanedPath.isEmpty() || QDir(cleanedPath).isRoot() || info.fileName().isEmpty())
-    {
-        return QString("本地：%1").arg(nativePath);
-    }
-
-    return QString("本地：%1").arg(info.fileName());
-}
-}
 
 /**
  * @brief 构建主菜单，并绑定窗口级常用操作。
@@ -256,7 +239,7 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
         const int tabIndex = localTabs->indexOf(m_localPanel);
         if (tabIndex >= 0)
         {
-            localTabs->setTabText(tabIndex, localTabTitle(path));
+            localTabs->setTabText(tabIndex, panel_shared::localTabTitle(path));
         }
     });
     m_localPanel->setClipboardCopyRequestedHandler([](const QList<RemoteTransferItem> &items) {
@@ -337,7 +320,7 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
             }
         }
     });
-    localTabs->addTab(m_localPanel, localTabTitle(m_localPanel->currentPath()));
+    localTabs->addTab(m_localPanel, panel_shared::localTabTitle(m_localPanel->currentPath()));
 
     m_remoteTabs = new QTabWidget(m_fileSplitter);
     m_remoteTabs->setObjectName("remoteTabs");

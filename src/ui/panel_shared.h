@@ -85,6 +85,13 @@ QDateTime parseRemoteModifiedTime(const QString &value);
 QString desktopPath();
 
 /**
+ * @brief 生成本地面板的标签标题。
+ * @param path 当前本地目录。
+ * @return 显示目录名的标题；根目录保留完整路径。
+ */
+QString localTabTitle(const QString &path);
+
+/**
  * @brief 根据远程项目类型选择表格图标。
  * @param widget 用于读取平台标准图标的控件。
  * @param iconProvider 本地文件图标提供器。

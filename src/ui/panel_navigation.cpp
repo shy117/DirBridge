@@ -7,19 +7,14 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHeaderView>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QShortcut>
-#include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
-#include <QKeySequence>
-#include <QVBoxLayout>
 
 #include <algorithm>
 #include <utility>
@@ -399,131 +394,6 @@ void FilePanel::setDialogsSuppressedForTesting(bool suppressed)
 }
 
 /**
- * @brief 构建文件面板工具栏、目录树、文件表格和状态栏。
- */
-void FilePanel::setupUi()
-{
-    auto *rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(6, 6, 6, 6);
-    rootLayout->setSpacing(4);
-
-    auto *toolbar = new QWidget(this);
-    auto *toolbarLayout = new QHBoxLayout(toolbar);
-    toolbarLayout->setContentsMargins(0, 0, 0, 0);
-    toolbarLayout->setSpacing(4);
-
-    m_backButton = new QPushButton(toolbar);
-    m_forwardButton = new QPushButton(toolbar);
-    m_upButton = new QPushButton(toolbar);
-    m_refreshButton = new QPushButton("刷新", toolbar);
-    m_pathEdit = new QLineEdit(toolbar);
-
-    const QString objectPrefix = m_mode == Mode::Local ? "local" : "remote";
-    m_backButton->setObjectName(objectPrefix + "BackButton");
-    m_forwardButton->setObjectName(objectPrefix + "ForwardButton");
-    m_upButton->setObjectName(objectPrefix + "UpButton");
-    m_refreshButton->setObjectName(objectPrefix + "RefreshButton");
-    m_pathEdit->setObjectName(objectPrefix + "PathEdit");
-
-    m_backButton->setToolTip("后退");
-    m_forwardButton->setToolTip("前进");
-    m_upButton->setToolTip("上一级");
-    m_refreshButton->setToolTip("刷新当前目录");
-    m_backButton->setIcon(fluentIcon("arrow_left"));
-    m_forwardButton->setIcon(fluentIcon("arrow_right"));
-    m_upButton->setIcon(fluentIcon("arrow_up"));
-    m_refreshButton->setIcon(fluentIcon("arrow_sync"));
-
-    toolbarLayout->addWidget(m_backButton);
-    toolbarLayout->addWidget(m_forwardButton);
-    toolbarLayout->addWidget(m_upButton);
-    toolbarLayout->addWidget(m_pathEdit, 1);
-    toolbarLayout->addWidget(m_refreshButton);
-
-    m_contentSplitter = new QSplitter(Qt::Horizontal, this);
-
-    if (m_mode == Mode::Local)
-    {
-        m_localTree = new QTreeWidget(m_contentSplitter);
-        m_localTree->setObjectName("localFileTree");
-        m_localTree->setHeaderHidden(true);
-        m_localTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        m_localTree->setAcceptDrops(true);
-        m_localTree->setDragEnabled(false);
-        m_localTree->setDragDropMode(QAbstractItemView::DropOnly);
-        m_localTree->setDropIndicatorShown(true);
-        m_localTree->setMinimumWidth(180);
-        m_contentSplitter->addWidget(m_localTree);
-    }
-    else
-    {
-        m_remoteTree = new QTreeWidget(m_contentSplitter);
-        m_remoteTree->setObjectName("remoteFileTree");
-        m_remoteTree->setHeaderHidden(true);
-        m_remoteTree->setAcceptDrops(true);
-        m_remoteTree->setDragEnabled(false);
-        m_remoteTree->setDragDropMode(QAbstractItemView::DropOnly);
-        m_remoteTree->setDropIndicatorShown(true);
-        m_remoteTree->setMinimumWidth(160);
-        m_contentSplitter->addWidget(m_remoteTree);
-    }
-
-    m_table = new QTableWidget(m_contentSplitter);
-    m_table->setObjectName(objectPrefix + "FileTable");
-    m_table->setColumnCount(5);
-    m_table->setHorizontalHeaderLabels({"名称", "大小", "类型", "修改时间", "权限"});
-    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_table->setAlternatingRowColors(true);
-    m_table->setAcceptDrops(true);
-    m_table->setDragEnabled(true);
-    m_table->setDragDropMode(QAbstractItemView::DragDrop);
-    m_table->setDefaultDropAction(Qt::CopyAction);
-    m_table->setDropIndicatorShown(true);
-    m_table->setSortingEnabled(false);
-    m_table->verticalHeader()->setVisible(false);
-    m_table->setTextElideMode(Qt::ElideMiddle);
-    m_table->horizontalHeader()->setSortIndicatorShown(m_mode == Mode::RemotePlaceholder);
-    m_table->horizontalHeader()->setStretchLastSection(false);
-    const QList<int> fileColumnWidths{175, 75, 80, 150, 80};
-    for (int column = 0; column < fileColumnWidths.size(); ++column)
-    {
-        m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Interactive);
-        m_table->setColumnWidth(column, fileColumnWidths.at(column));
-    }
-
-    m_contentSplitter->addWidget(m_table);
-    m_table->installEventFilter(this);
-    m_table->viewport()->installEventFilter(this);
-    if (m_localTree != nullptr)
-    {
-        m_localTree->viewport()->installEventFilter(this);
-    }
-    if (m_remoteTree != nullptr)
-    {
-        m_remoteTree->viewport()->installEventFilter(this);
-    }
-    auto *renameShortcut = new QShortcut(QKeySequence(Qt::Key_F2), m_table);
-    renameShortcut->setObjectName(objectPrefix + "RenameShortcut");
-    renameShortcut->setContext(Qt::WidgetShortcut);
-    connect(renameShortcut, &QShortcut::activated, this, [this]() {
-        renameSelectedEntry();
-    });
-    m_contentSplitter->setStretchFactor(0, 0);
-    m_contentSplitter->setStretchFactor(1, 1);
-    m_contentSplitter->setSizes({220, 620});
-
-    m_stateLabel = new QLabel(this);
-    m_stateLabel->setObjectName(objectPrefix + "StateLabel");
-
-    rootLayout->addWidget(toolbar);
-    rootLayout->addWidget(m_contentSplitter, 1);
-    rootLayout->addWidget(m_stateLabel);
-}
-
-/**
  * @brief 连接文件面板按钮、路径框、表格和目录树信号。
  */
 void FilePanel::connectSignals()
@@ -618,14 +488,11 @@ void FilePanel::connectSignals()
     });
 }
 
-/**
- * @brief 根据面板模式初始化本地目录或远程占位状态。
- */
-void FilePanel::initialize()
+void FilePanel::initialize(const QString &initialLocalPath)
 {
     if (m_mode == Mode::Local)
     {
-        navigateTo(desktopPath());
+        navigateTo(initialLocalPath.isEmpty() ? desktopPath() : initialLocalPath);
         return;
     }
 

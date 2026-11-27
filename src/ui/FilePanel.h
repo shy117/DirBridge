@@ -49,7 +49,13 @@ public:
 
     static constexpr int ItemKindRole = Qt::UserRole + 4;
 
-    explicit FilePanel(Mode mode, QWidget *parent = nullptr);
+    /**
+     * @brief 创建本地或远程文件面板。
+     * @param mode 决定面板的数据来源及操作方式。
+     * @param parent 面板的父控件。
+     * @param initialLocalPath 本地模式的初始目录，留空时使用桌面；远程模式忽略此参数。
+     */
+    explicit FilePanel(Mode mode, QWidget *parent = nullptr, const QString &initialLocalPath = {});
 
     void setFileTreeVisible(bool visible);
     bool isFileTreeVisible() const;
@@ -141,9 +147,14 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    /** @brief 绑定界面控件，并为当前模式设置对象名、拖放和快捷键。 */
     void setupUi();
     void connectSignals();
-    void initialize();
+    /**
+     * @brief 加载本地初始目录或显示远程占位状态。
+     * @param initialLocalPath 本地初始目录，留空时使用桌面。
+     */
+    void initialize(const QString &initialLocalPath);
     void navigateTo(const QString &path, bool addToHistory = true);
     void navigateUp();
     void navigateBack();

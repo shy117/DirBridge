@@ -242,6 +242,19 @@ add_library(DirBridgeSiteUi STATIC
 target_link_libraries(DirBridgeSiteUi PUBLIC Qt${QT_VERSION_MAJOR}::Widgets DirBridgeCore)
 target_compile_definitions(DirBridgeSiteUi PRIVATE QT_NO_KEYWORDS)
 
+add_library(DirBridgeFilePanelUi STATIC
+    src/ui/FilePanel.cpp
+    src/ui/FilePanel.h
+    src/ui/FilePanel.ui
+    src/ui/panel_menu.cpp
+    src/ui/panel_navigation.cpp
+    src/ui/panel_shared.cpp
+    src/ui/panel_shared.h
+    src/ui/panel_transfer.cpp
+)
+target_link_libraries(DirBridgeFilePanelUi PUBLIC Qt${QT_VERSION_MAJOR}::Widgets DirBridgeCore)
+target_compile_definitions(DirBridgeFilePanelUi PRIVATE QT_NO_KEYWORDS)
+
 add_executable(DirBridge
     src/app/main.cpp
     tests/ui/UiSmokeTests.cpp
@@ -262,13 +275,6 @@ add_executable(DirBridge
     src/ui/window_session.cpp
     src/ui/window_terminal.cpp
     src/ui/window_transfer.cpp
-    src/ui/FilePanel.cpp
-    src/ui/FilePanel.h
-    src/ui/panel_menu.cpp
-    src/ui/panel_navigation.cpp
-    src/ui/panel_shared.cpp
-    src/ui/panel_shared.h
-    src/ui/panel_transfer.cpp
     ${DIRBRIDGE_RESOURCE_FILES}
 )
 
@@ -284,6 +290,7 @@ target_link_libraries(DirBridge
         Qt${QT_VERSION_MAJOR}::Svg
         DirBridgeCore
         DirBridgeSiteUi
+        DirBridgeFilePanelUi
 )
 
 if(WIN32)
@@ -317,6 +324,25 @@ add_executable(DirBridgeCoreChecks
 )
 
 if(BUILD_TESTING)
+    add_executable(DirBridgeFilePanelPreview
+        src/app/FilePanelPreview.cpp
+        tests/ui/FilePanelPreviewChecks.cpp
+        tests/ui/FilePanelPreviewChecks.h
+        ${DIRBRIDGE_RESOURCE_FILES}
+    )
+    target_include_directories(DirBridgeFilePanelPreview PRIVATE tests/ui)
+    target_link_libraries(DirBridgeFilePanelPreview PRIVATE DirBridgeFilePanelUi Qt${QT_VERSION_MAJOR}::Svg)
+    add_test(NAME DirBridgeFilePanelCheck COMMAND DirBridgeFilePanelPreview --check)
+    set_tests_properties(DirBridgeFilePanelCheck PROPERTIES TIMEOUT 30)
+    if(WIN32)
+        set_tests_properties(DirBridgeFilePanelCheck PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=windows"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>"
+        )
+    else()
+        set_tests_properties(DirBridgeFilePanelCheck PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     add_executable(DirBridgeSiteManagerPreview
         src/app/SiteManagerPreview.cpp
         ${DIRBRIDGE_RESOURCE_FILES}
@@ -338,8 +364,6 @@ if(BUILD_TESTING)
         src/ui/TransferConflictDialog.cpp
         src/ui/TransferConflictDialog.h
         src/ui/TransferConflictDialog.ui
-        src/ui/panel_shared.cpp
-        src/ui/panel_shared.h
         ${DIRBRIDGE_RESOURCE_FILES}
     )
 
@@ -348,6 +372,7 @@ if(BUILD_TESTING)
             Qt${QT_VERSION_MAJOR}::Widgets
             Qt${QT_VERSION_MAJOR}::Svg
             DirBridgeCore
+            DirBridgeFilePanelUi
     )
 
     target_compile_definitions(DirBridgeTransferConflictDialogPreview
