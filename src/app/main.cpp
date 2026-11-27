@@ -6,7 +6,8 @@
 #include <QTimer>
 
 #include "AppVersion.h"
-#include "app/UiSmokeTests.h"
+#include "UiSmokeTests.h"
+#include "config/SiteStore.h"
 #include "core/CurlProtocolCheck.h"
 #include "core/DependencyCheck.h"
 #include "logging/AppLogger.h"
@@ -61,7 +62,7 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    const DependencyCheckResult dependencyCheck = checkDependencies("config", "logs");
+    const DependencyCheckResult dependencyCheck = checkDependencies(SiteStore::defaultPath(), "logs");
 
     if (parser.isSet(checkDepsOption))
     {

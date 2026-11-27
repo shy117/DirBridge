@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>siteProfileDialog</class>
+ <widget class="QDialog" name="siteProfileDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>247</width>
+    <height>299</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>站点属性</string>
+  </property>
+  <layout class="QVBoxLayout" name="dialogLayout">
+   <item>
+    <layout class="QFormLayout" name="siteFormLayout">
+     <item row="0" column="0">
+      <widget class="QLabel" name="siteNameLabel">
+       <property name="text">
+        <string>名称</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteNameEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QLineEdit" name="siteNameEdit"/>
+     </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="siteGroupLabel">
+       <property name="text">
+        <string>分组</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteGroupEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <widget class="QLineEdit" name="siteGroupEdit"/>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="siteProtocolLabel">
+       <property name="text">
+        <string>协议</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteProtocolCombo</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <widget class="QComboBox" name="siteProtocolCombo">
+       <item>
+        <property name="text">
+         <string notr="true">SFTP</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string notr="true">FTP</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string notr="true">FTPS</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="siteHostLabel">
+       <property name="text">
+        <string>主机</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteHostEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QLineEdit" name="siteHostEdit"/>
+     </item>
+     <item row="4" column="0">
+      <widget class="QLabel" name="sitePortLabel">
+       <property name="text">
+        <string>端口</string>
+       </property>
+       <property name="buddy">
+        <cstring>sitePortEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="4" column="1">
+      <widget class="QLineEdit" name="sitePortEdit"/>
+     </item>
+     <item row="5" column="0">
+      <widget class="QLabel" name="siteUserLabel">
+       <property name="text">
+        <string>用户名</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteUserEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="5" column="1">
+      <widget class="QLineEdit" name="siteUserEdit"/>
+     </item>
+     <item row="6" column="0">
+      <widget class="QLabel" name="sitePasswordLabel">
+       <property name="text">
+        <string>密码</string>
+       </property>
+       <property name="buddy">
+        <cstring>sitePasswordEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="6" column="1">
+      <widget class="QLineEdit" name="sitePasswordEdit">
+       <property name="echoMode">
+        <enum>QLineEdit::Password</enum>
+       </property>
+      </widget>
+     </item>
+     <item row="7" column="0">
+      <widget class="QLabel" name="siteRemotePathLabel">
+       <property name="text">
+        <string>默认路径</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteRemotePathEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="7" column="1">
+      <widget class="QLineEdit" name="siteRemotePathEdit"/>
+     </item>
+     <item row="8" column="0">
+      <widget class="QLabel" name="siteEncodingLabel">
+       <property name="text">
+        <string>编码</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteEncodingEdit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="8" column="1">
+      <widget class="QLineEdit" name="siteEncodingEdit"/>
+     </item>
+     <item row="9" column="0">
+      <widget class="QLabel" name="siteSshRsaCompatibilityLabel">
+       <property name="text">
+        <string>SSH 兼容</string>
+       </property>
+       <property name="buddy">
+        <cstring>siteSshRsaCompatibilityCheck</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="9" column="1">
+      <widget class="QCheckBox" name="siteSshRsaCompatibilityCheck">
+       <property name="toolTip">
+        <string>仅用于 SSH 终端连接旧设备；默认关闭，不启用 ssh-dss。</string>
+       </property>
+       <property name="text">
+        <string>允许旧版 ssh-rsa 主机密钥</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="siteButtonBox">
+     <property name="standardButtons">
+      <set>QDialogButtonBox::Cancel|QDialogButtonBox::Save</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>siteNameEdit</tabstop>
+  <tabstop>siteGroupEdit</tabstop>
+  <tabstop>siteProtocolCombo</tabstop>
+  <tabstop>siteHostEdit</tabstop>
+  <tabstop>sitePortEdit</tabstop>
+  <tabstop>siteUserEdit</tabstop>
+  <tabstop>sitePasswordEdit</tabstop>
+  <tabstop>siteRemotePathEdit</tabstop>
+  <tabstop>siteEncodingEdit</tabstop>
+  <tabstop>siteSshRsaCompatibilityCheck</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>

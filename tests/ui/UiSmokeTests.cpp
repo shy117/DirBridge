@@ -1,4 +1,4 @@
-#include "app/UiSmokeTests.h"
+#include "UiSmokeTests.h"
 
 #include "config/SiteProfile.h"
 #include "config/SiteStore.h"
@@ -2688,7 +2688,8 @@ bool checkQuickSaveCreatesSeparateSite(MainWindow &window)
         auto *groupEdit = dialog->findChild<QLineEdit *>("siteGroupEdit");
         auto *buttons = dialog->findChild<QDialogButtonBox *>();
         if (nameEdit == nullptr || groupEdit == nullptr || buttons == nullptr
-            || buttons->button(QDialogButtonBox::Ok)->text() != "确定"
+            || buttons->button(QDialogButtonBox::Save) == nullptr
+            || buttons->button(QDialogButtonBox::Save)->text() != "保存"
             || buttons->button(QDialogButtonBox::Cancel)->text() != "取消")
         {
             return;
@@ -2696,7 +2697,7 @@ bool checkQuickSaveCreatesSeparateSite(MainWindow &window)
         nameEdit->setText("SFTP_新增同IP");
         groupEdit->setText("未分组");
         dialogChecked = true;
-        buttons->button(QDialogButtonBox::Ok)->click();
+        buttons->button(QDialogButtonBox::Save)->click();
     });
     saveButton->click();
     QApplication::processEvents();

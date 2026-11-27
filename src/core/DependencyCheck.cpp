@@ -9,7 +9,7 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
-DependencyCheckResult checkDependencies(const std::string &configDirectory, const std::string &logDirectory)
+DependencyCheckResult checkDependencies(const std::filesystem::path &siteConfigPath, const std::string &logDirectory)
 {
     DependencyCheckResult result;
     result.curl = checkCurlProtocols();
@@ -59,21 +59,16 @@ DependencyCheckResult checkDependencies(const std::string &configDirectory, cons
 
     try
     {
-        SiteStore store(std::filesystem::path(configDirectory) / "sites.json");
-        std::vector<SiteProfile> sites = store.load();
-        if (sites.empty())
+        SiteStore store(siteConfigPath);
+        result.siteConfigPath = store.path().string();
+        if (!std::filesystem::exists(store.path()))
         {
-            sites.push_back(store.createDefaultSite());
-            store.save(sites);
+            store.save({store.createDefaultSite()});
         }
 
-        const std::vector<SiteProfile> reloaded = store.load();
-        result.siteConfigPath = store.path().string();
-        result.siteStoreReady = !reloaded.empty() && reloaded.front().protocol == RemoteProtocol::Sftp;
-        if (!result.siteStoreReady)
-        {
-            result.errors.push_back("site config round trip failed");
-        }
+        store.load();
+        store.loadGroups();
+        result.siteStoreReady = true;
     }
     catch (const std::exception &error)
     {

@@ -127,11 +127,7 @@ SiteProfile MainWindow::profileFromQuickConnect() const
     return profile;
 }
 
-/**
- * @brief 执行快速连接流程，并按需保存当前连接信息为站点。
- * @param saveProfile 为 true 时先写入站点列表再发起连接。
- */
-void MainWindow::connectQuickProfile(bool saveProfile)
+void MainWindow::connectQuickProfile()
 {
     try
     {
@@ -141,32 +137,6 @@ void MainWindow::connectQuickProfile(bool saveProfile)
             showWarningMessage("连接信息不完整", "请输入主机地址。");
             appendLog("WARN", "快速连接缺少主机地址");
             return;
-        }
-
-        if (saveProfile)
-        {
-            const auto sameSite = [&profile](const SiteProfile &site) {
-                return site.protocol == profile.protocol
-                    && site.host == profile.host
-                    && site.port == profile.port
-                    && site.username == profile.username;
-            };
-            auto existing = std::find_if(m_sites.begin(), m_sites.end(), sameSite);
-            if (existing == m_sites.end())
-            {
-                m_sites.push_back(profile);
-            }
-            else
-            {
-                const std::string existingName = existing->name;
-                const std::string existingGroup = existing->group;
-                profile.id = existing->id;
-                profile.name = existingName;
-                profile.group = existingGroup;
-                *existing = profile;
-            }
-            saveSites();
-            appendLog("INFO", QString("已保存站点：%1").arg(siteDisplayName(profile)));
         }
 
         showRemoteProfile(profile);

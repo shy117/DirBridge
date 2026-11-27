@@ -229,10 +229,23 @@ if(WIN32)
     )
 endif()
 
+add_library(DirBridgeSiteUi STATIC
+    src/ui/SiteCatalog.cpp
+    src/ui/SiteCatalog.h
+    src/ui/SiteProfileDialog.cpp
+    src/ui/SiteProfileDialog.h
+    src/ui/SiteProfileDialog.ui
+    src/ui/SessionManagerWidget.cpp
+    src/ui/SessionManagerWidget.h
+    src/ui/SessionManagerWidget.ui
+)
+target_link_libraries(DirBridgeSiteUi PUBLIC Qt${QT_VERSION_MAJOR}::Widgets DirBridgeCore)
+target_compile_definitions(DirBridgeSiteUi PRIVATE QT_NO_KEYWORDS)
+
 add_executable(DirBridge
     src/app/main.cpp
-    src/app/UiSmokeTests.cpp
-    src/app/UiSmokeTests.h
+    tests/ui/UiSmokeTests.cpp
+    tests/ui/UiSmokeTests.h
     src/ui/MainWindow.cpp
     src/ui/MainWindow.h
     src/ui/TerminalWidget.cpp
@@ -270,6 +283,7 @@ target_link_libraries(DirBridge
         Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::Svg
         DirBridgeCore
+        DirBridgeSiteUi
 )
 
 if(WIN32)
@@ -294,6 +308,7 @@ target_compile_definitions(DirBridge
 target_include_directories(DirBridge
     PRIVATE
         src
+        tests/ui
         "${DIRBRIDGE_GENERATED_DIR}"
 )
 
@@ -302,6 +317,22 @@ add_executable(DirBridgeCoreChecks
 )
 
 if(BUILD_TESTING)
+    add_executable(DirBridgeSiteManagerPreview
+        src/app/SiteManagerPreview.cpp
+        ${DIRBRIDGE_RESOURCE_FILES}
+    )
+    target_link_libraries(DirBridgeSiteManagerPreview PRIVATE DirBridgeSiteUi Qt${QT_VERSION_MAJOR}::Svg)
+    add_test(NAME DirBridgeSiteManagerCheck COMMAND DirBridgeSiteManagerPreview --check)
+    set_tests_properties(DirBridgeSiteManagerCheck PROPERTIES TIMEOUT 30)
+    if(WIN32)
+        set_tests_properties(DirBridgeSiteManagerCheck PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=windows"
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>"
+        )
+    else()
+        set_tests_properties(DirBridgeSiteManagerCheck PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     add_executable(DirBridgeTransferConflictDialogPreview
         src/app/TransferConflictDialogPreview.cpp
         src/ui/TransferConflictDialog.cpp

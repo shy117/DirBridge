@@ -3,6 +3,7 @@
 #include "ui/FilePanel.h"
 #include "ui/panel_shared.h"
 #include "ui/window_shared.h"
+#include "ui/SiteProfileDialog.h"
 
 #include <QAction>
 #include <QApplication>
@@ -59,7 +60,7 @@ void MainWindow::setupMenuBar()
 {
     QMenu *fileMenu = menuBar()->addMenu("文件(&F)");
     fileMenu->addAction(fluentIcon("add"), "新建站点", this, [this]() {
-        editSiteAtIndex(-1);
+        SiteProfileDialog::openNew(m_siteCatalog, this);
     });
 
     QMenu *viewMenu = menuBar()->addMenu("查看(&V)");
@@ -215,7 +216,7 @@ void MainWindow::setupQuickConnectBar()
             cancelRemoteConnection(*session);
             return;
         }
-        connectQuickProfile(false);
+        connectQuickProfile();
     });
     connect(m_saveSiteButton, &QPushButton::clicked, this, [this]() {
         SiteProfile profile = profileFromQuickConnect();
@@ -224,14 +225,7 @@ void MainWindow::setupQuickConnectBar()
             showWarningMessage("站点信息不完整", "请输入主机地址。");
             return;
         }
-        if (!editSiteProfileDialog(this, profile))
-        {
-            return;
-        }
-        m_sites.push_back(profile);
-        ensureSiteGroupStored(profile.group);
-        saveSites();
-        appendLog("INFO", QString("已新建站点：%1").arg(siteDisplayName(profile)));
+        SiteProfileDialog::openNew(m_siteCatalog, this, std::move(profile));
     });
 }
 
@@ -243,7 +237,7 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
 {
     m_sessionDock = new QDockWidget("Session Manager", this);
     m_sessionDock->setObjectName("SessionManagerDock");
-    m_sessionDock->setWidget(createSessionManager());
+    setupSessionManager();
     addDockWidget(Qt::LeftDockWidgetArea, m_sessionDock);
 
     m_workspaceSplitter = new QSplitter(Qt::Vertical, this);
@@ -488,9 +482,6 @@ void MainWindow::setupCentralWorkspace(const DependencyCheckResult &dependencyCh
     updateTransferActionButtons();
 }
 
-/**
- * @brief 统一设置本地面板和所有远程会话的文件树状态。
- */
 void MainWindow::setAllFileTreesVisible(bool visible)
 {
     if (m_localPanel != nullptr)
@@ -501,7 +492,7 @@ void MainWindow::setAllFileTreesVisible(bool visible)
     const bool localStateChanged = m_settings.localFileTreeVisible != visible;
     m_settings.localFileTreeVisible = visible;
 
-    bool siteChanged = false;
+    std::vector<std::string> siteIds;
     for (const std::unique_ptr<RemoteSession> &session : m_remoteSessions)
     {
         if (session == nullptr)
@@ -514,17 +505,9 @@ void MainWindow::setAllFileTreesVisible(bool visible)
         {
             session->panel->setFileTreeVisible(visible);
         }
-        const int siteIndex = siteIndexById(session->profile.id);
-        if (siteIndex >= 0 && m_sites.at(siteIndex).fileTreeVisible != visible)
-        {
-            m_sites.at(siteIndex).fileTreeVisible = visible;
-            siteChanged = true;
-        }
+        siteIds.push_back(session->profile.id);
     }
-    if (siteChanged)
-    {
-        saveSites();
-    }
+    saveSiteFileTreeVisibility(siteIds, visible);
     if (localStateChanged)
     {
         saveSettings();
@@ -550,9 +533,6 @@ void MainWindow::setLocalFileTreeVisible(bool visible)
     updateFileTreeActionState();
 }
 
-/**
- * @brief 仅应用并持久化指定远程会话的文件树显示状态。
- */
 void MainWindow::setFileTreeVisibilityForSession(RemoteSession *session, bool visible)
 {
     if (session == nullptr)
@@ -568,12 +548,7 @@ void MainWindow::setFileTreeVisibilityForSession(RemoteSession *session, bool vi
         session->panel->setFileTreeVisible(visible);
     }
 
-    const int siteIndex = siteIndexById(session->profile.id);
-    if (siteIndex >= 0)
-    {
-        m_sites.at(siteIndex).fileTreeVisible = visible;
-        saveSites();
-    }
+    saveSiteFileTreeVisibility({session->profile.id}, visible);
     updateFileTreeActionState();
 }
 

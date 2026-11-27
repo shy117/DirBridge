@@ -1,5 +1,5 @@
-#ifndef DIRBRIDGE_APP_UISMOKETESTS_H
-#define DIRBRIDGE_APP_UISMOKETESTS_H
+#ifndef DIRBRIDGE_TESTS_UI_UISMOKETESTS_H
+#define DIRBRIDGE_TESTS_UI_UISMOKETESTS_H
 
 #include <QString>
 
@@ -55,4 +55,4 @@ bool checkLiveRemoteRefreshWorkflow(MainWindow &window);
  */
 bool checkLiveRemoteTransferWorkflow(MainWindow &window);
 
-#endif // DIRBRIDGE_APP_UISMOKETESTS_H
+#endif // DIRBRIDGE_TESTS_UI_UISMOKETESTS_H

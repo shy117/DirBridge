@@ -25,19 +25,14 @@
 #include <thread>
 
 #include <QAction>
-#include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
-#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
-#include <QFormLayout>
 #include <QFrame>
 #include <QHeaderView>
 #include <QIcon>
@@ -62,28 +57,12 @@
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
-#include <QVBoxLayout>
 #include <QWidget>
 
 #include <spdlog/spdlog.h>
 
 namespace window_shared
 {
-QString protocolText(RemoteProtocol protocol)
-{
-    return QString::fromStdString(toString(protocol)).toUpper();
-}
-
-/**
- * @brief 从 Qt 资源中加载 Fluent UI SVG 图标。
- * @param name 不包含 _24_regular 后缀的图标基础名称。
- * @return 从 /icons/fluent 资源前缀加载得到的图标。
- */
-QIcon fluentIcon(const QString &name)
-{
-    return QIcon(QString(":/icons/fluent/%1_24_regular.svg").arg(name));
-}
-
 /**
  * @brief 将底层远程后端错误转换为简洁的中文用户提示。
  * @param detail 后端错误详情，通常会写入日志用于诊断。
@@ -440,138 +419,6 @@ QStringList ancestorRemoteDirectories(QString path)
     return directories;
 }
 
-QString normalizedRemotePath(QString path)
-{
-    path = path.trimmed();
-    if (path.isEmpty())
-    {
-        path = "/";
-    }
-    if (!path.startsWith('/'))
-    {
-        path.prepend('/');
-    }
-    return path;
-}
-
-/**
- * @brief 显示模态站点编辑器，并在确认后将修改结果写回配置对象。
- * @param parent 模态对话框的父部件。
- * @param profile 用户确认后要原地更新的站点配置。
- * @return 用户接受且配置有效时返回 true。
- */
-bool editSiteProfileDialog(QWidget *parent, SiteProfile &profile)
-{
-    QDialog dialog(parent);
-    dialog.setWindowTitle("站点属性");
-    dialog.setObjectName("siteProfileDialog");
-
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *form = new QFormLayout();
-
-    auto *nameEdit = new QLineEdit(QString::fromStdString(profile.name), &dialog);
-    nameEdit->setObjectName("siteNameEdit");
-    auto *groupEdit = new QLineEdit(QString::fromStdString(profile.group), &dialog);
-    groupEdit->setObjectName("siteGroupEdit");
-    auto *protocolCombo = new QComboBox(&dialog);
-    protocolCombo->setObjectName("siteProtocolCombo");
-    protocolCombo->addItems({"SFTP", "FTP", "FTPS"});
-    const int protocolIndex = protocolCombo->findText(protocolText(profile.protocol));
-    if (protocolIndex >= 0)
-    {
-        protocolCombo->setCurrentIndex(protocolIndex);
-    }
-    auto *hostEdit = new QLineEdit(QString::fromStdString(profile.host), &dialog);
-    hostEdit->setObjectName("siteHostEdit");
-    auto *portEdit = new QLineEdit(QString::number(profile.port == 0 ? defaultPortForProtocol(profile.protocol) : profile.port), &dialog);
-    portEdit->setObjectName("sitePortEdit");
-    auto *userEdit = new QLineEdit(QString::fromStdString(profile.username), &dialog);
-    userEdit->setObjectName("siteUserEdit");
-    auto *passwordEdit = new QLineEdit(QString::fromStdString(profile.password), &dialog);
-    passwordEdit->setObjectName("sitePasswordEdit");
-    passwordEdit->setEchoMode(QLineEdit::Password);
-    auto *remotePathEdit = new QLineEdit(QString::fromStdString(profile.defaultRemotePath.empty() ? "/" : profile.defaultRemotePath), &dialog);
-    remotePathEdit->setObjectName("siteRemotePathEdit");
-    auto *encodingEdit = new QLineEdit(QString::fromStdString(profile.encoding.empty() ? "UTF-8" : profile.encoding), &dialog);
-    encodingEdit->setObjectName("siteEncodingEdit");
-    auto *sshRsaCompatibilityCheck = new QCheckBox("允许旧版 ssh-rsa 主机密钥", &dialog);
-    sshRsaCompatibilityCheck->setObjectName("siteSshRsaCompatibilityCheck");
-    sshRsaCompatibilityCheck->setChecked(profile.sshRsaHostKeyCompatibility);
-    sshRsaCompatibilityCheck->setToolTip("仅用于 SSH 终端连接旧设备；默认关闭，不启用 ssh-dss。");
-
-    form->addRow("名称", nameEdit);
-    form->addRow("分组", groupEdit);
-    form->addRow("协议", protocolCombo);
-    form->addRow("主机", hostEdit);
-    form->addRow("端口", portEdit);
-    form->addRow("用户名", userEdit);
-    form->addRow("密码", passwordEdit);
-    form->addRow("默认路径", remotePathEdit);
-    form->addRow("编码", encodingEdit);
-    form->addRow("SSH 兼容", sshRsaCompatibilityCheck);
-    layout->addLayout(form);
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText("确定");
-    buttons->button(QDialogButtonBox::Cancel)->setText("取消");
-    layout->addWidget(buttons);
-
-    QObject::connect(protocolCombo, &QComboBox::currentTextChanged, &dialog, [portEdit](const QString &text) {
-        bool ok = false;
-        const int currentPort = portEdit->text().toInt(&ok);
-        if (!ok || currentPort <= 0)
-        {
-            portEdit->setText(QString::number(defaultPortForProtocol(remoteProtocolFromString(text.toStdString()))));
-        }
-    });
-    const auto updateSshCompatibilityAvailability = [protocolCombo, sshRsaCompatibilityCheck]() {
-        sshRsaCompatibilityCheck->setEnabled(protocolCombo->currentText() == "SFTP");
-    };
-    QObject::connect(protocolCombo, &QComboBox::currentTextChanged, &dialog,
-        [updateSshCompatibilityAvailability](const QString &) {
-            updateSshCompatibilityAvailability();
-        });
-    updateSshCompatibilityAvailability();
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]() {
-        if (hostEdit->text().trimmed().isEmpty())
-        {
-            QMessageBox::warning(&dialog, "站点信息不完整", "请输入主机地址。");
-            return;
-        }
-        dialog.accept();
-    });
-
-    if (dialog.exec() != QDialog::Accepted)
-    {
-        return false;
-    }
-
-    profile.name = nameEdit->text().trimmed().toStdString();
-    profile.group = groupEdit->text().trimmed().toStdString();
-    profile.protocol = remoteProtocolFromString(protocolCombo->currentText().toStdString());
-    profile.host = hostEdit->text().trimmed().toStdString();
-    profile.port = static_cast<std::uint16_t>(portEdit->text().toUShort());
-    if (profile.port == 0)
-    {
-        profile.port = defaultPortForProtocol(profile.protocol);
-    }
-    profile.username = userEdit->text().trimmed().toStdString();
-    profile.password = passwordEdit->text().toStdString();
-    profile.defaultRemotePath = normalizedRemotePath(remotePathEdit->text()).toStdString();
-    profile.encoding = encodingEdit->text().trimmed().isEmpty() ? "UTF-8" : encodingEdit->text().trimmed().toStdString();
-    profile.sshRsaHostKeyCompatibility = profile.protocol == RemoteProtocol::Sftp
-        && sshRsaCompatibilityCheck->isChecked();
-    if (profile.name.empty())
-    {
-        profile.name = protocolText(profile.protocol).toStdString() + " " + profile.host;
-    }
-    if (profile.id.empty())
-    {
-        profile.id = makeSiteId(profile);
-    }
-    return true;
-}
 } // namespace window_shared
 
 using namespace window_shared;
@@ -607,8 +454,10 @@ QString externalEditStateLabel(ExternalEditState state)
 
 MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *parent)
     : QMainWindow(parent)
-    , m_siteStore(dependencyCheck.siteConfigPath.empty() ? std::filesystem::path("config") / "sites.json" : dependencyCheck.siteConfigPath)
-    , m_settingsStore(m_siteStore.path().parent_path() / "settings.json")
+    , m_siteCatalog(dependencyCheck.siteConfigPath.empty()
+          ? SiteStore::defaultPath()
+          : std::filesystem::path(dependencyCheck.siteConfigPath))
+    , m_settingsStore(m_siteCatalog.path().parent_path() / "settings.json")
 {
     setWindowTitle("DirBridge");
     setWindowIcon(QIcon(":/icons/app/dirbridge.ico"));
@@ -616,6 +465,18 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
 
     loadSites();
     loadSettings();
+    connect(&m_siteCatalog, &SiteCatalog::changed, this, [this]() {
+        for (const auto &session : m_remoteSessions)
+        {
+            if (const SiteProfile *site = m_siteCatalog.find(QString::fromStdString(session->profile.id)))
+            {
+                session->profile.group = site->group;
+            }
+        }
+    });
+    connect(&m_siteCatalog, &SiteCatalog::siteRemoved, this, [this](const QString &id) {
+        removeRecentSession(id.toStdString());
+    });
     setupCentralWorkspace(dependencyCheck);
     setupSshTerminalManager();
     ExternalEditManager::Callbacks externalEditCallbacks;
@@ -663,7 +524,7 @@ MainWindow::MainWindow(const DependencyCheckResult &dependencyCheck, QWidget *pa
     updateRemoteConnectionActions();
 
     appendLog("INFO", "DirBridge UI started");
-    appendLog("INFO", QString("site config: %1").arg(QString::fromStdString(m_siteStore.path().string())));
+    appendLog("INFO", QString("site config: %1").arg(QString::fromStdString(m_siteCatalog.path().string())));
     appendLog("INFO", QString("user settings: %1").arg(QString::fromStdString(m_settingsStore.path().string())));
     appendLog("INFO", QString("libcurl ready=%1, JSON ready=%2, logging ready=%3")
         .arg(dependencyCheck.curl.hasFtp && dependencyCheck.curl.hasSftp ? "yes" : "no")
@@ -794,43 +655,22 @@ void MainWindow::uploadLocalPathForTesting(const QString &localPath)
 
 void MainWindow::saveSiteForTesting(const SiteProfile &profile)
 {
-    const auto existing = std::find_if(m_sites.begin(), m_sites.end(), [&profile](const SiteProfile &site) {
-        return site.id == profile.id;
-    });
-    if (existing == m_sites.end())
-    {
-        m_sites.push_back(profile);
-    }
-    else
-    {
-        *existing = profile;
-    }
-    ensureSiteGroupStored(profile.group);
-    saveSites();
+    m_siteCatalog.storeSite(profile);
 }
 
 bool MainWindow::removeSiteForTesting(const std::string &siteId)
 {
-    const auto oldSize = m_sites.size();
-    m_sites.erase(std::remove_if(m_sites.begin(), m_sites.end(), [&siteId](const SiteProfile &site) {
-        return site.id == siteId;
-    }), m_sites.end());
-    if (m_sites.size() == oldSize)
-    {
-        return false;
-    }
-    saveSites();
-    return true;
+    return m_siteCatalog.removeSite(QString::fromStdString(siteId));
 }
 
 bool MainWindow::createSiteGroupForTesting(const QString &groupName)
 {
-    return createSiteGroup(groupName);
+    return m_siteCatalog.createGroup(groupName);
 }
 
 bool MainWindow::deleteSiteGroupForTesting(const QString &groupName)
 {
-    return deleteSiteGroup(groupName);
+    return m_siteCatalog.removeGroup(groupName);
 }
 
 bool MainWindow::removeRecentSessionForTesting(const std::string &siteId)
@@ -847,7 +687,7 @@ void MainWindow::clearRecentSessionsForTesting()
 
 bool MainWindow::renameSiteGroupForTesting(const QString &oldGroup, const QString &newGroup)
 {
-    return renameSiteGroup(oldGroup, newGroup);
+    return m_siteCatalog.renameGroup(oldGroup, newGroup);
 }
 
 void MainWindow::downloadRemoteFileForTesting(const QString &remotePath)
@@ -976,66 +816,25 @@ void MainWindow::loadSites()
 {
     try
     {
-        m_sites = m_siteStore.load();
-        m_siteGroups = m_siteStore.loadGroups();
-        bool migratedGroups = false;
-        for (const SiteProfile &site : m_sites)
-        {
-            if (site.group.empty())
-            {
-                continue;
-            }
-            if (std::find(m_siteGroups.begin(), m_siteGroups.end(), site.group) == m_siteGroups.end())
-            {
-                m_siteGroups.push_back(site.group);
-                migratedGroups = true;
-            }
-        }
-        if (migratedGroups)
-        {
-            m_siteStore.save(m_sites, m_siteGroups);
-        }
+        m_siteCatalog.load();
     }
     catch (const std::exception &error)
     {
-        m_sites.clear();
-        m_siteGroups.clear();
         appendLog("ERROR", QString("加载站点配置失败：%1").arg(error.what()));
     }
 }
 
-void MainWindow::saveSites()
+void MainWindow::saveSiteFileTreeVisibility(const std::vector<std::string> &ids, bool visible)
 {
     try
     {
-        m_siteStore.save(m_sites, m_siteGroups);
-        populateSessionManager();
+        m_siteCatalog.setFileTreeVisible(ids, visible);
     }
     catch (const std::exception &error)
     {
         appendLog("ERROR", QString("保存站点配置失败：%1").arg(error.what()));
         showCriticalMessage("保存站点配置失败", error.what());
     }
-}
-
-bool MainWindow::ensureSiteGroupStored(const std::string &groupName)
-{
-    const QString normalizedGroupName = QString::fromStdString(groupName).trimmed();
-    if (normalizedGroupName.isEmpty() || normalizedGroupName == QString("未分组"))
-    {
-        return false;
-    }
-
-    const bool exists = std::any_of(m_siteGroups.begin(), m_siteGroups.end(), [&normalizedGroupName](const std::string &storedGroup) {
-        return QString::fromStdString(storedGroup).trimmed().compare(normalizedGroupName, Qt::CaseInsensitive) == 0;
-    });
-    if (exists)
-    {
-        return false;
-    }
-
-    m_siteGroups.push_back(normalizedGroupName.toStdString());
-    return true;
 }
 
 void MainWindow::loadSettings()

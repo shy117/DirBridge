@@ -18,7 +18,7 @@
 
 #include "config/SiteProfile.h"
 #include "config/SettingsStore.h"
-#include "config/SiteStore.h"
+#include "ui/SiteCatalog.h"
 #include "core/DependencyCheck.h"
 #include "core/RemoteFileSystem.h"
 #include "core/TransferJob.h"
@@ -42,6 +42,7 @@ class ExternalEditManager;
 class FilePanel;
 struct RemoteTransferItem;
 class TerminalWidget;
+class SessionManagerWidget;
 class TransferConflictDialog;
 namespace dirbridge::terminal {
 class SshTerminalManager;
@@ -208,17 +209,26 @@ private:
     };
 
     void loadSites();
-    void saveSites();
-    bool ensureSiteGroupStored(const std::string &groupName);
+    /**
+     * @brief 保存远程站点的文件树显示偏好，写入失败时显示错误。
+     * @param ids 需要更新显示偏好的站点 ID。
+     * @param visible 是否显示文件树。
+     */
+    void saveSiteFileTreeVisibility(const std::vector<std::string> &ids, bool visible);
     void loadSettings();
     void saveSettings();
     void setupMenuBar();
     void setupToolBar();
     void setupQuickConnectBar();
     void setupCentralWorkspace(const DependencyCheckResult &dependencyCheck);
-    QTreeWidget *createSessionManager();
+    /**
+     * @brief 将会话管理控件放入停靠栏，并接收连接、终端和历史记录操作。
+     */
+    void setupSessionManager();
+    /**
+     * @brief 把当前会话状态和最近会话记录同步到会话管理器。
+     */
     void populateSessionManager();
-    void showSessionManagerContextMenu(const QPoint &position);
     /**
      * @brief 为远程会话标签页安装统一风格的关闭按钮。
      * @param index 需要安装自定义关闭按钮的远程标签页索引。
@@ -254,7 +264,7 @@ private:
      */
     void showCriticalMessage(const QString &title, const QString &message);
     SiteProfile profileFromQuickConnect() const;
-    void connectQuickProfile(bool saveProfile);
+    void connectQuickProfile();
     void showRemoteProfile(const SiteProfile &profile, const QString &initialRemotePath = {});
     RemoteSession *createRemoteSession(const SiteProfile &profile, std::unique_ptr<RemoteFileSystem> fileSystem);
     RemoteSession *currentRemoteSession() const;
@@ -309,8 +319,17 @@ private:
     void moveRemotePaths(RemoteSession &session, const QList<RemoteTransferItem> &sourceItems, const QString &targetDirectory);
     void setRemoteConnectionState(RemoteSession &session, bool connected, const QString &message);
     void updateFileSplitterLayout();
+    /**
+     * @brief 同步本地和远程面板的文件树状态，并保存全局和站点偏好。
+     * @param visible 是否显示文件树。
+     */
     void setAllFileTreesVisible(bool visible);
     void setLocalFileTreeVisible(bool visible);
+    /**
+     * @brief 仅应用并持久化指定远程会话的文件树显示状态。
+     * @param session 待更新的远程会话，可为空。
+     * @param visible 是否显示该会话的文件树。
+     */
     void setFileTreeVisibilityForSession(RemoteSession *session, bool visible);
     void updateFileTreeActionState();
     /**
@@ -386,25 +405,19 @@ private:
     bool enqueueRemoteDirectoryDownload(RemoteSession &session, const QString &remoteDirectoryPath, const QString &localDirectoryPath, const QString &parentJobId = {}, QString *errorMessage = nullptr);
     int siteIndexById(const std::string &siteId) const;
     void connectSiteAtIndex(int index, const QString &initialRemotePath = {});
-    void editSiteAtIndex(int index, const QString &initialGroup = {});
-    void deleteSiteAtIndex(int index);
-    bool createSiteGroup(const QString &groupName);
-    bool deleteSiteGroup(const QString &groupName);
-    bool renameSiteGroup(const QString &oldGroup, const QString &newGroup);
-    void promptRenameSiteGroup(const QString &oldGroup);
-    void promptCreateSiteGroup();
     void removeRecentSession(const std::string &siteId);
     void clearRecentSessions();
     void recordRecentSession(const RemoteSession &session);
     void connectRecentSession(const std::string &siteId, const QString &lastRemotePath);
-    void fillQuickConnectFromItem(QTreeWidgetItem *item);
-    QString siteDisplayName(const SiteProfile &profile) const;
+    /**
+     * @brief 使用用户激活的站点配置填充快速连接栏。
+     * @param profile 要展示的站点配置。
+     */
+    void fillQuickConnectFromSite(const SiteProfile &profile);
 
 private:
-    SiteStore m_siteStore;
+    SiteCatalog m_siteCatalog;
     SettingsStore m_settingsStore;
-    std::vector<SiteProfile> m_sites;
-    std::vector<std::string> m_siteGroups;
     UserSettings m_settings;
     std::unique_ptr<RemoteFileSystem> m_testingRemoteFileSystem;
     std::unique_ptr<ExternalEditManager> m_externalEditManager;
@@ -438,7 +451,7 @@ private:
     QLineEdit *m_remotePathEdit = nullptr;
     QPushButton *m_connectButton = nullptr;
     QPushButton *m_saveSiteButton = nullptr;
-    QTreeWidget *m_sessionTree = nullptr;
+    SessionManagerWidget *m_sessionManager = nullptr;
     QDockWidget *m_sessionDock = nullptr;
     QTreeWidget *m_transferTable = nullptr;
     QPushButton *m_cancelTransferButton = nullptr;
