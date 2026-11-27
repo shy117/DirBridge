@@ -628,13 +628,12 @@ void SshTerminalManager::scheduleSnapshot(Session *session)
         return;
     }
     const QString terminalId = session->id;
-    QPointer<SshTerminalManager> manager(this);
-    QTimer::singleShot(16, this, [manager, terminalId]() {
-        if (manager)
-        {
-            manager->publishSnapshot(terminalId);
-        }
-    });
+    // The broker reader is a std::thread. Start the coalescing timer on the Qt thread.
+    QMetaObject::invokeMethod(this, [this, terminalId]() {
+        QTimer::singleShot(16, this, [this, terminalId]() {
+            publishSnapshot(terminalId);
+        });
+    }, Qt::QueuedConnection);
 }
 
 void SshTerminalManager::publishSnapshot(const QString &terminalId)

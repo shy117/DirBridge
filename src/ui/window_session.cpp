@@ -46,6 +46,13 @@
 using namespace window_shared;
 
 #ifdef _WIN32
+struct MainWindow::RemoteShellDrag
+{
+    std::atomic_bool released{false};
+    QList<RemoteTransferItem> internalMoveItems;
+    QString internalMoveDirectory;
+};
+
 namespace
 {
 struct ShellPreparationResult
@@ -833,20 +840,26 @@ MainWindow::RemoteSession *MainWindow::createRemoteSession(const SiteProfile &pr
     });
 #ifdef _WIN32
     sessionPtr->panel->setRemoteShellDragRequestedHandler([this, sessionPtr, makeShellTransferCallbacks](const QList<RemoteTransferItem> &remoteItems) {
+        if (sessionPtr->remoteShellDrag)
+        {
+            return;
+        }
         if (!sessionPtr->connected || !sessionPtr->fileSystem)
         {
             showWarningMessage("无法拖出远程项目", "远程会话尚未连接，无法读取文件内容。");
             return;
         }
 
+        const auto drag = std::make_shared<RemoteShellDrag>();
+        sessionPtr->remoteShellDrag = drag;
         ++sessionPtr->activeRemoteOperationCount;
         beginBackgroundTask();
         QPointer<MainWindow> shellWindow(this);
         const QString sessionId = sessionPtr->id;
         const std::shared_ptr<RemoteFileSystem> fileSystem = sessionPtr->fileSystem;
         const ShellTransferCallbacks transferCallbacks = makeShellTransferCallbacks();
-        auto fileProvider = [fileSystem, remoteItems, shellWindow, transferCallbacks](std::vector<WindowsShellDragFile> &files) {
-            if (shellWindow == nullptr)
+        auto fileProvider = [fileSystem, remoteItems, shellWindow, transferCallbacks, drag](std::vector<WindowsShellDragFile> &files) {
+            if (shellWindow == nullptr || drag->released.load())
             {
                 return false;
             }
@@ -878,30 +891,45 @@ MainWindow::RemoteSession *MainWindow::createRemoteSession(const SiteProfile &pr
             files = std::move(prepared.files);
             return !files.empty();
         };
-        auto onReleased = [shellWindow, sessionId]() {
+        const auto finishDrag = [shellWindow, sessionId, drag]() {
+            if (drag->released.exchange(true) || shellWindow == nullptr)
+            {
+                return;
+            }
+            if (RemoteSession *session = shellWindow->remoteSessionById(sessionId.toStdString()))
+            {
+                --session->activeRemoteOperationCount;
+            }
+            shellWindow->finishBackgroundTask();
+        };
+        const auto onReleased = [shellWindow, finishDrag]() {
             if (shellWindow != nullptr)
             {
-                QMetaObject::invokeMethod(shellWindow.data(), [shellWindow, sessionId]() {
-                    if (shellWindow != nullptr)
-                    {
-                        RemoteSession *currentSession = shellWindow->remoteSessionById(sessionId.toStdString());
-                        if (currentSession != nullptr)
-                        {
-                            currentSession->activeRemoteOperationCount = std::max(
-                                0,
-                                currentSession->activeRemoteOperationCount - 1);
-                        }
-                        shellWindow->finishBackgroundTask();
-                    }
-                }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(shellWindow.data(), finishDrag, Qt::QueuedConnection);
             }
         };
-        if (!executeWindowsShellDrag(
-                std::move(fileProvider),
-                panel_shared::encodeRemoteTransferItems(remoteItems),
-                std::move(onReleased)))
+        const bool dragSucceeded = executeWindowsShellDrag(
+            std::move(fileProvider),
+            panel_shared::encodeRemoteTransferItems(remoteItems),
+            onReleased);
+        RemoteSession *currentSession = remoteSessionById(sessionId.toStdString());
+        if (currentSession != nullptr && currentSession->remoteShellDrag == drag)
+        {
+            currentSession->remoteShellDrag.reset();
+        }
+        if (!dragSucceeded)
         {
             showWarningMessage("拖出失败", "无法启动 Windows 拖放操作。");
+        }
+        else if (!drag->internalMoveItems.isEmpty())
+        {
+            // 应用内移动只使用拖放路径，原生拖放结束后即可解除本次占用。
+            finishDrag();
+            if (!m_closePending && currentSession != nullptr && currentSession->connected
+                && currentSession->fileSystem == fileSystem)
+            {
+                moveRemotePaths(*currentSession, drag->internalMoveItems, drag->internalMoveDirectory);
+            }
         }
     });
 #endif
@@ -1006,6 +1034,14 @@ MainWindow::RemoteSession *MainWindow::createRemoteSession(const SiteProfile &pr
                 return;
             }
         }
+#ifdef _WIN32
+        if (const auto &drag = sessionPtr->remoteShellDrag)
+        {
+            drag->internalMoveItems = remoteItems;
+            drag->internalMoveDirectory = targetDirectory;
+            return;
+        }
+#endif
         moveRemotePaths(*sessionPtr, remoteItems, targetDirectory);
     });
 

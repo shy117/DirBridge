@@ -783,16 +783,17 @@ void MainWindow::handleTransferFinished(const QString &jobId, const RemoteOperat
 /**
  * @brief 判断指定会话是否仍有目录加载、删除或传输任务在运行。
  * @param sessionId 远程会话 id。
+ * @param includeDirectoryLoads 是否将只读目录加载算作进行中的操作。
  * @return 存在未完成任务时返回 true。
  */
-bool MainWindow::hasRunningTransferForSession(const QString &sessionId) const
+bool MainWindow::hasRunningTransferForSession(const QString &sessionId, bool includeDirectoryLoads) const
 {
-    for (const std::unique_ptr<RemoteSession> &session : m_remoteSessions)
+    const RemoteSession *session = remoteSessionById(sessionId.toStdString());
+    if (session != nullptr
+        && (session->activeRemoteOperationCount > 0
+            || (includeDirectoryLoads && session->activeRemoteDirectoryLoadCount > 0)))
     {
-        if (session != nullptr && session->id == sessionId && session->activeRemoteOperationCount > 0)
-        {
-            return true;
-        }
+        return true;
     }
 
     const QString deletePrefix = sessionId + "\n";
@@ -1635,9 +1636,9 @@ void MainWindow::finishRemoteDropBatch(
                 queuePreparedUpload(*session, localInfo, entry.targetPath, entry.replace);
                 continue;
             }
-            if (entry.replace && hasRunningTransferForSession(batch.sessionId))
+            if (entry.replace && hasRunningTransferForSession(batch.sessionId, /* includeDirectoryLoads */ false))
             {
-                errors.append(QString("远程会话正在传输，无法移动覆盖：%1").arg(entry.targetPath));
+                errors.append(QString("远程会话正在传输或修改文件，无法移动覆盖：%1").arg(entry.targetPath));
                 continue;
             }
             RemoteOperationResult result;

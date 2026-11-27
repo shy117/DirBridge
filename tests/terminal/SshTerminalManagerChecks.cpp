@@ -62,6 +62,7 @@ int main(int argc, char **argv)
     }
 
     bool ready = false;
+    bool inputSent = false;
     bool output = false;
     bool exited = false;
     bool closeWasRequested = false;
@@ -84,8 +85,7 @@ int main(int argc, char **argv)
             dirbridge::terminal::TerminalGeometry geometry;
             geometry.columns = 100;
             geometry.rows = 30;
-            ready = manager.resize(id, geometry)
-                && manager.sendText(id, QByteArray("pwd\r"));
+            ready = manager.resize(id, geometry);
         });
     QObject::connect(
         &manager,
@@ -93,7 +93,24 @@ int main(int argc, char **argv)
         &application,
         [&](const QString &id,
             const dirbridge::terminal::TerminalSnapshotPtr &snapshot) {
-            if (id == terminalId && snapshot && !snapshot->rows.empty())
+            if (id != terminalId || !snapshot || snapshot->rows.empty())
+            {
+                return;
+            }
+            if (!inputSent)
+            {
+                // Let the resize snapshot finish before asking the broker for output.
+                inputSent = manager.sendText(id, QByteArray("pwd\r"));
+                if (!inputSent)
+                {
+                    error = true;
+                    application.quit();
+                }
+                return;
+            }
+            const auto &firstRow = snapshot->rows.front();
+            if (!output && firstRow.size() >= 2
+                && firstRow[0].text == "o" && firstRow[1].text == "k")
             {
                 output = true;
                 if (!manager.requestClose(id))

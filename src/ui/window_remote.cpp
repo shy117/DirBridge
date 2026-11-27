@@ -460,7 +460,7 @@ bool MainWindow::loadRemotePath(RemoteSession &session, const QString &path, boo
     const QString sessionId = session.id;
     const std::shared_ptr<RemoteFileSystem> fileSystem = session.fileSystem;
     const std::uint64_t requestGeneration = ++session.directoryLoadGeneration;
-    ++session.activeRemoteOperationCount;
+    ++session.activeRemoteDirectoryLoadCount;
     QPointer<MainWindow> window(this);
     auto snapshot = std::make_shared<RemoteDirectorySnapshot>();
     auto detail = std::make_shared<QString>();
@@ -498,7 +498,7 @@ bool MainWindow::loadRemotePath(RemoteSession &session, const QString &path, boo
             {
                 return;
             }
-            currentSession->activeRemoteOperationCount = std::max(0, currentSession->activeRemoteOperationCount - 1);
+            --currentSession->activeRemoteDirectoryLoadCount;
             if (!currentSession->connected
                 || currentSession->directoryLoadGeneration != requestGeneration)
             {

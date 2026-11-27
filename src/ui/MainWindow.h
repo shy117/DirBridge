@@ -181,6 +181,9 @@ protected:
 
 private:
     struct RemoteConnectionResult;
+#ifdef _WIN32
+    struct RemoteShellDrag;
+#endif
 
     struct RemoteSession
     {
@@ -194,6 +197,10 @@ private:
         bool connecting = false;
         std::uint64_t directoryLoadGeneration = 0;
         int activeRemoteOperationCount = 0;
+        int activeRemoteDirectoryLoadCount = 0;
+#ifdef _WIN32
+        std::shared_ptr<RemoteShellDrag> remoteShellDrag;
+#endif
         bool fileTreeVisible = true;
         std::shared_ptr<std::atomic_bool> connectionCanceled;
         QString displayName;
@@ -369,7 +376,7 @@ private:
         int state);
     void scheduleTransferTableRefresh();
     void handleTransferFinished(const QString &jobId, const RemoteOperationResult &result, bool canceled);
-    bool hasRunningTransferForSession(const QString &sessionId) const;
+    bool hasRunningTransferForSession(const QString &sessionId, bool includeDirectoryLoads = true) const;
     void refreshTransferTable();
     void updateTransferActionButtons();
     QString selectedTransferJobId() const;
